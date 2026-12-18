@@ -234,9 +234,10 @@ app.post('/api/orders/:id/settle', wrap(async (req, res) => {
   // Received (funds held) do we settle. A half-paid order is never released.
   const t0 = Date.now();
   const [p, f] = await Promise.all([invoiceStatus(o.priceHash), invoiceStatus(o.feeHash)]);
-  if (p !== 'Received' || f !== 'Received')
+  const retryingFee = p === 'Paid' && f === 'Received'; // a previous scan released the price only
+  if (!retryingFee && (p !== 'Received' || f !== 'Received'))
     throw new Error(`not released: the shop's node reports price ${p} and fee ${f}, both must be Received`);
-  await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.priceHash, payment_preimage: secret });
+  if (!retryingFee) await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.priceHash, payment_preimage: secret });
   try {
     await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.feeHash, payment_preimage: secret });
   } catch (e) {
