@@ -1,0 +1,1 @@
+SealPay is served by a function.
