@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Osu Market: handmade in Accra, paid on delivery</title>
+<meta name="description" content="A demo shop for SealPay: pay at checkout, the money stays sealed in the Fiber Network until the parcel is in your hands." />
+<link rel="stylesheet" href="/font.css" />
+<link rel="stylesheet" href="/store.css" />
+</head>
+<body class="ts-title">
+<p class="demo">Demo shop on the Fiber Network testnet. Payments are real testnet CKB, nothing is shipped. <a href="/how-it-works">See all three sides live</a></p>
+<header class="top">
+  <a class="logo" href="/">Osu Market</a>
+  <nav class="cats" aria-label="Departments" id="cats"></nav>
+  <div class="tools">
+    <span class="sealpay-chip" title="Payment held in the Fiber Network until delivery"><span class="pip" id="pip"></span>Pay on delivery with SealPay</span>
+    <a class="cart-link" href="/cart" id="cart-link">Cart <b id="cart-n">0</b></a>
+  </div>
+</header>
+<main id="view" tabindex="-1"></main>
+<footer class="foot">
+  <div>
+    <b>Osu Market</b>
+    <p>A demo shop for <b>SealPay</b>, cash on delivery without the cash. The makers and products are invented; the Fiber payments are real, on testnet.</p>
+  </div>
+  <nav aria-label="Behind the counter">
+    <a href="/how-it-works">How it works, live</a>
+    <a href="/courier">Courier app</a>
+    <a href="/admin">Shop dashboard</a>
+    <a href="/shop">Everything</a>
+  </nav>
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="importmap">{ "imports": { "@noble/hashes/crypto": "/vendor/noble/crypto.js" } }</script>
+<script src="/vendor/jsqr/jsQR.js"></script>
+<script type="module" src="/store.js"></script>
+</body>
+</html>

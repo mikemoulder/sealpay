@@ -67,7 +67,11 @@ function log(orderId, who, text) {
 // ---------- app ----------
 const app = express();
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
+// Osu Market, the demo storefront, is one page that routes in the browser.
+const STORE_ROUTES = ['/', '/shop', '/p/:slug', '/cart', '/checkout', '/order/:id', '/courier', '/admin'];
+app.get(STORE_ROUTES, (req, res) => res.sendFile(path.join(__dirname, 'public', 'store.html')));
+app.get('/how-it-works', (req, res) => res.sendFile(path.join(__dirname, 'public', 'how-it-works.html')));
 app.use('/vendor/noble', express.static(path.join(__dirname, 'node_modules/@noble/hashes/esm')));
 app.use('/vendor/jsqr', express.static(path.join(__dirname, 'node_modules/jsqr/dist')));
 
@@ -158,6 +162,13 @@ app.get('/api/orders', wrap(async (req, res) => {
 // 1. Checkout: buyer sends only the two hashes of its secret. The merchant node issues two HOLD invoices.
 app.post('/api/orders', wrap(async (req, res) => {
   const { item, price, fee, priceHash, feeHash, buyerName, address } = req.body;
+  // A cart: keep the lines for the receipt, but the amounts that get locked are price and fee.
+  const items = Array.isArray(req.body.items)
+    ? req.body.items.slice(0, 20).map((l) => ({ name: String(l.name).slice(0, 80), qty: Number(l.qty) || 1, price: Number(l.price) || 0, slug: String(l.slug || '').slice(0, 60) }))
+    : undefined;
+  if (items && Math.abs(items.reduce((a, l) => a + l.qty * l.price, 0) - Number(price)) > 1e-6)
+    throw new Error('cart lines do not add up to the price');
+  if (!(Number(price) > 0) || !(Number(fee) > 0)) throw new Error('price and fee must be positive');
   if (!/^0x[0-9a-f]{64}$/.test(priceHash || '') || !/^0x[0-9a-f]{64}$/.test(feeHash || ''))
     throw new Error('priceHash and feeHash must be 32-byte hex');
   const id = 'SP-' + crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -177,7 +188,7 @@ app.post('/api/orders', wrap(async (req, res) => {
   const feeInv = await holdInvoice(feeShannons, `SealPay ${id}: courier fee`, feeHash, 'sha256');
 
   orders[id] = {
-    id, item, price: Number(price), fee: Number(fee),
+    id, item, items, price: Number(price), fee: Number(fee),
     buyerName: buyerName || 'Buyer', address: address || '',
     priceHash, feeHash,
     priceInvoice: priceInv.invoice_address,
@@ -281,6 +292,14 @@ app.post('/api/orders/:id/cancel', wrap(async (req, res) => {
   save();
   log(o.id, 'merchant', `delivery refused, both invoices cancelled, ${o.price + o.fee} CKB returned to the buyer`);
   res.json(o);
+}));
+
+// One order, reconciled against the shop's node first
+app.get('/api/orders/:id', wrap(async (req, res) => {
+  const o = orders[req.params.id];
+  if (!o) throw new Error('order not found');
+  await reconcile(o);
+  res.json({ ...o, events: events.filter((e) => e.orderId === o.id) });
 }));
 
 // Live status for one order, straight from both nodes
