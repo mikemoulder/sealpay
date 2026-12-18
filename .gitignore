@@ -49,3 +49,5 @@ fiber/*.tar.gz
 sealpay/.taste-skill/
 sealpay/orders.json
 tools-bin/
+
+sealpay/orders.sqlite*
