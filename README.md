@@ -6,6 +6,8 @@ at the same time, with no escrow company in the middle.**
 
 Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026).
 
+**Live demo:** https://quarterly-people-wise-conjunction.trycloudflare.com (served from the team's machine through a Cloudflare tunnel, with the two testnet Fiber nodes running behind it). Open `?view=courier` on a phone to scan with the camera.
+
 ## How it uses Fiber
 
 SealPay is built on **Fiber hold invoices**: invoices created with a `payment_hash` but no

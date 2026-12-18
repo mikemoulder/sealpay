@@ -48,3 +48,4 @@ fiber/*.tar.gz
 .taste-skill/
 sealpay/.taste-skill/
 sealpay/orders.json
+tools-bin/
