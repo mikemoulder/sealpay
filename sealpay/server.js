@@ -131,8 +131,9 @@ async function reconcile(o) {
   o.invoices = { price: p, fee: f };
   if (p === 'Unknown' || f === 'Unknown') return o; // node unreachable: keep the last known stage
   const stage = stageFrom(p, f);
-  // A payment in flight shows Open on one invoice for a moment: do not call that split.
-  if (stage === 'split' && o.stage === 'paying') return o;
+  // While send_payment is in flight the node still reports Open on one or both invoices
+  // for a moment. That is neither "not paid" nor split: keep waiting.
+  if (o.stage === 'paying' && (stage === 'split' || stage === 'awaiting_payment')) return o;
   if (stage !== o.stage) {
     if (stage === 'locked' && o.paySentAt && !o.metrics?.lockMs) o.metrics = { ...o.metrics, lockMs: Date.now() - o.paySentAt };
     o.stage = stage;
@@ -253,7 +254,7 @@ app.post('/api/orders/:id/settle', wrap(async (req, res) => {
   let paidMs = null;
   for (const until = Date.now() + 10000; Date.now() < until;) {
     const [pp, ff] = await Promise.all([invoiceStatus(o.priceHash), invoiceStatus(o.feeHash)]);
-    if (pp === 'Paid' && ff === 'Paid') { paidMs = Date.now() - t0; break; }
+    if (pp === 'Paid' && ff === 'Paid') { paidMs = Date.now() - t0; o.invoices = { price: pp, fee: ff }; break; }
     await new Promise((r) => setTimeout(r, 100));
   }
   o.metrics = { ...o.metrics, settleMs, paidMs };
@@ -275,6 +276,7 @@ app.post('/api/orders/:id/cancel', wrap(async (req, res) => {
     catch (e) { log(o.id, 'merchant', `cancel ${h.slice(0, 10)}… failed: ${e.message}`); throw e; }
   }
   o.stage = 'refunded';
+  o.invoices = { price: await invoiceStatus(o.priceHash), fee: await invoiceStatus(o.feeHash) };
   o.history.push({ t: Date.now(), stage: 'refunded' });
   save();
   log(o.id, 'merchant', `delivery refused, both invoices cancelled, ${o.price + o.fee} CKB returned to the buyer`);
