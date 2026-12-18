@@ -42,6 +42,29 @@ node server.js                    # http://localhost:3000
 
 Views: `/` (all three roles side by side), `/?view=buyer`, `/?view=merchant`, `/?view=courier`.
 
+## Tested on CKB testnet (18 Dec 2026)
+
+Two fnn v0.10.1 nodes, one 1,000 CKB channel from buyer to shop.
+
+| Run | What happened on the nodes | Measured |
+|---|---|---|
+| Order, pay, scan | Both hold invoices went Open, Received, Paid. Channel moved from 886 / 14 to 872 / 28 CKB | sealed 273 ms after paying, both Paid 126 ms after the scan |
+| Order, pay, refuse | Both invoices went Received, then Cancelled. 14 CKB was in flight, then back with the buyer | |
+| Wrong order's code | Rejected before any `settle_invoice` call | |
+
+Times are measured by the server from the API call until `get_invoice` reports the new
+state on both invoices, so they include the Fiber round trip, not just the RPC call.
+
+## Safety rules the server enforces
+
+- The stage of an order comes from the shop node's invoice states, not from the server's
+  own record. Invoices that disagree are a blocked state and are never released.
+- A release needs both invoices `Received`. If the second settle fails after the first,
+  the order is marked split and a second scan finishes it.
+- Every hold invoice carries an explicit delivery window (`final_expiry_delta`, default
+  48 hours, fnn allows 16 hours to 14 days). After it the held payment returns to the
+  buyer without anyone acting.
+
 ## What is real and what is simulated
 
 - **Real:** hold invoices, payments, settling and cancelling on CKB testnet Fiber nodes.
