@@ -10,7 +10,7 @@ Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026)
 
 ## Try it in two minutes
 
-The demo is **Osu Market**, an ordinary online shop whose payment method is SealPay.
+The demo is **Osu Market**, an ordinary online shop whose payment method is SealPay. It sells 50 real pieces from 19 independent brands (Taylor Stitch, Ganni, Allbirds, Cotopaxi and others) at demo prices in testnet CKB, with each brand's own photos and a link to the real listing. Nothing ships; product names and photos belong to their brands, and Osu Market is not affiliated with them.
 
 1. **Shop.** Add a piece or two to the cart and check out. The checkout button reads "Seal 47 CKB and place order".
 2. **Order page.** The money is now sealed. You see your handover QR code, the date the payment returns to you if nothing arrives, and a **proof table read live from both Fiber nodes**: each invoice `Received` on the shop's node, each payment `Inflight` on yours.
