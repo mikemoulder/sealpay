@@ -1,0 +1,59 @@
+# SealPay: cash on delivery, without the cash
+
+**SealPay locks a buyer's payment in the Fiber Network at checkout and releases it the
+moment the parcel is handed over. One scan at the door pays the merchant and the courier
+at the same time, with no escrow company in the middle.**
+
+Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026).
+
+## How it uses Fiber
+
+SealPay is built on **Fiber hold invoices**: invoices created with a `payment_hash` but no
+preimage.
+
+| Step | Fiber RPC | What happens |
+|---|---|---|
+| Checkout | (browser) | The buyer's browser creates a 32-byte secret and sends only `ckb_hash(secret)` and `sha256(secret)` |
+| Lock | `new_invoice` ×2 on the merchant node | Price invoice uses `hash_algorithm: ckb_hash`; courier-fee invoice uses `hash_algorithm: sha256`. Both are hold invoices tied to the same secret |
+| Pay | `send_payment` on the buyer node | The payments arrive as held payments (`Received`): locked, not paid |
+| Handover | `settle_invoice` ×2 | The courier scans the buyer's QR code (the secret), and **one secret settles both invoices** |
+| Refused | `cancel_invoice` ×2 | The held payments fail and the buyer is refunded |
+| Live view | `get_invoice`, `get_payment`, `list_channels` | Status chips and the locked amount on the channel |
+
+Using two hash algorithms gives two different payment hashes from **one** secret. That lets
+two separate invoices, one for the merchant and one for the courier, be released together
+by a single QR scan.
+
+## Run it
+
+Requirements: Node 20+, and two Fiber nodes (`fnn` v0.10.1) on CKB testnet with a channel
+from buyer to merchant.
+
+```bash
+# Fiber nodes
+fiber/start-node.sh buyer      # RPC 127.0.0.1:8227
+fiber/start-node.sh merchant   # RPC 127.0.0.1:8237
+fiber/tools/open-channel.sh 1000
+
+# app
+cd sealpay && npm install
+node server.js                    # http://localhost:3000
+```
+
+Views: `/` (all three roles side by side), `/?view=buyer`, `/?view=merchant`, `/?view=courier`.
+
+## What is real and what is simulated
+
+- **Real:** hold invoices, payments, settling and cancelling on CKB testnet Fiber nodes.
+  The secret is created in the buyer's browser and never leaves it until the handover
+  QR code is shown.
+- **Simulated:** the courier does not run its own Fiber node. The courier-fee invoice is
+  issued by the merchant node. In production, the courier's node issues its own hold
+  invoice using `sha256(secret)` and is paid through multi-hop routing.
+- **Simulated:** the buyer's "wallet" is a Fiber node controlled by the demo backend.
+- Single-process demo store (`orders.json`) and no authentication.
+
+## Roadmap
+
+A courier node and scanning app, stablecoin (RUSD) invoices, dispute windows, a hosted
+LSP for merchants, and WhatsApp checkout links.
