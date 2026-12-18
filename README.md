@@ -1,8 +1,6 @@
 # SealPay: cash on delivery, without the cash
 
-**SealPay locks a buyer's payment in the Fiber Network at checkout and releases it the
-moment the parcel is handed over. One scan at the door pays the merchant and the courier
-at the same time, with no escrow company in the middle.**
+**SealPay locks a buyer's payment in the Fiber Network at checkout and releases it when the buyer presents a handover code. One scan initiates two invoice settlements. The app checks both before confirming delivery.**
 
 Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026).
 
@@ -12,11 +10,23 @@ Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026)
 
 The demo is **Osu Market**, an ordinary online shop whose payment method is SealPay. It sells 50 real pieces from 19 independent brands (Taylor Stitch, Ganni, Allbirds, Cotopaxi and others) at demo prices in testnet CKB, with each brand's own photos and a link to the real listing. Nothing ships; product names and photos belong to their brands, and Osu Market is not affiliated with them.
 
-1. **Shop.** Add a piece or two to the cart and check out. The checkout button reads "Seal 47 CKB and place order".
-2. **Order page.** The money is now sealed. You see your handover QR code, the date the payment returns to you if nothing arrives, and a **proof table read live from both Fiber nodes**: each invoice `Received` on the shop's node, each payment `Inflight` on yours.
-3. **Courier app** (`/courier`, best on a phone). Kofi sees the parcel only once it is paid. He scans the buyer's code (or pastes it) and both invoices settle: the proof table turns `Paid` and `Success`.
+1. **Shop.** Add a piece or two to the cart and check out. The checkout button shows the total including delivery.
+2. **Order page.** The money is now sealed. You see your handover QR code, an estimated hold deadline, and a **proof table showing the last node observations**: each invoice `Received` on the shop's node, each payment `Inflight` on yours.
+3. **Courier app** (`/courier`, best on a phone). In the same browser, Kofi sees verified holds. On another device choose **Scan a code from another device**. Scan or paste the buyer's code and wait for confirmation. The proof table turns `Paid` and `Success`.
 4. **Shop dashboard** (`/admin`). Money sealed on the road, paid out, returned. "Refused at door" cancels both invoices and the buyer's payment fails back to them.
 5. **`/how-it-works`** shows buyer, shop and courier side by side around one order, for a quick look at all three at once.
+
+Use fictional contact details. Each browser has a private demo workspace shared by its buyer, shop and courier screens. A different browser cannot browse your orders. For a one-screen demonstration, open **/how-it-works**.
+
+## What to look for
+
+| Watch the proof table | What the application does |
+|---|---|
+| Received / Received | Enables handover. The browser renders a local QR, without sending its contents to an image service. |
+| Paid / Received | Shows a fee recovery prompt. The same code releases only the remaining fee. |
+| Paid / Paid | Confirms delivery and records the observed settlement time. |
+| Cancelled / Cancelled | Waits for the buyer node to report failure of attempted payments before showing a return. |
+| Unreachable node or mixed states | Blocks new delivery. A missing courier configuration cannot redirect an existing fee to the shop. |
 
 ## How it uses Fiber
 
@@ -34,29 +44,48 @@ preimage.
 
 Using two hash algorithms gives two different payment hashes from **one** secret. That lets
 two separate invoices, one for the merchant and one for the courier, be released together
-by a single QR scan.
+by a single QR scan. The two RPCs are sequential. A failed second settlement requires the same code again.
 
 ## Run it
 
-Requirements: Node 20+, and two Fiber nodes (`fnn` v0.10.1) on CKB testnet with a channel
-from buyer to merchant.
+Use Node 22.13+ with built-in SQLite, npm, Bash and fnn v0.10.1 on CKB **testnet**. The app binds to loopback. Keep Fiber RPC ports private.
+
+### Run the tests without funds
 
 ```bash
-# Fiber nodes
-fiber/start-node.sh buyer      # RPC 127.0.0.1:8227
-fiber/start-node.sh merchant   # RPC 127.0.0.1:8237
-fiber/tools/open-channel.sh 1000
-
-# app
-cd sealpay && npm install
-node server.js                    # http://localhost:3000
+cd sealpay
+npm ci
+npm test
+npm run test:browser   # installed Chrome, or set BROWSER_CHANNEL=msedge
 ```
 
-Pages: `/` shop, `/cart`, `/checkout`, `/order/:id` (handover code and proof), `/courier`, `/admin`, `/how-it-works` (all three roles side by side).
+The tests inject simulated Fiber responses, isolate SQLite and never submit a testnet transfer. The browser check decodes the actual QR pixels with jsQR, checks outbound requests before handover, and exercises the storefront, a second mobile-sized browser session, the walkthrough and refusal. The restart test reopens a real temporary database.
 
-## Tested on CKB testnet (18 Dec 2026)
+### Run on testnet
 
-Two fnn v0.10.1 nodes, one 1,000 CKB channel from buyer to shop.
+From the repository root, put the fnn executable at `fiber/bin/fnn.exe` or export an absolute `FNN_BIN`. Each role needs its own data directory. On first launch the script renders `fiber/testnet.yml.in` only if no config exists. Export a strong private `FIBER_SECRET_KEY_PASSWORD` in each node shell. Keep it and the node directories out of Git.
+
+```bash
+bash fiber/start-node.sh buyer      # separate terminal, RPC 8227
+bash fiber/start-node.sh merchant   # separate terminal, RPC 8237
+node fiber/tools/channels.cjs status
+```
+
+Fund both nodes' default funding addresses with testnet CKB, including acceptor capacity. Check balances with `bash fiber/tools/balance.sh`. For a **new** channel only, set `PEER_ID` to the merchant peer ID from its fnn startup log and run `bash fiber/tools/open-channel.sh 1000`. This commits testnet channel funding. Complete acceptance in fnn if needed. Wait for ChannelReady, then start the app.
+
+```bash
+cd sealpay
+npm ci
+npm start                         # http://127.0.0.1:3000
+# Or use a private env file with the keys from .env.example
+# node --env-file=../.env server.js
+```
+
+For an independent fee recipient, start `bash fiber/start-node.sh courier`, fund it, and check `node fiber/tools/channels.cjs status buyer merchant courier`. If no merchant–courier channel exists or is pending, set PEER_ID to the courier peer ID and use `bash fiber/tools/open-channel.sh 1000 courier`. Enable `COURIER_RPC=http://127.0.0.1:8247` only after the route is ready. The readiness indicator checks direct peer identities and channel states, not available route liquidity.
+
+## Earlier two-node CKB testnet runs (18 Dec 2026)
+
+These measurements predate the SQLite and session changes. Two fnn v0.10.1 nodes, one 1,000 CKB channel from buyer to shop.
 
 | Run | What happened on the nodes | Measured |
 |---|---|---|
@@ -70,28 +99,16 @@ Two fnn v0.10.1 nodes, one 1,000 CKB channel from buyer to shop.
 Times are measured by the server from the API call until `get_invoice` reports the new
 state on both invoices, so they include the Fiber round trip, not just the RPC call.
 
-## Safety rules the server enforces
+## Recovery and trust boundaries
 
-- The stage of an order comes from the shop node's invoice states, not from the server's
-  own record. Invoices that disagree are a blocked state and are never released.
-- A release needs both invoices `Received`. If the second settle fails after the first,
-  the order is marked split and a second scan finishes it.
-- Every hold invoice carries an explicit delivery window (`final_expiry_delta`, default
-  48 hours, fnn allows 16 hours to 14 days). After it the held payment returns to the
-  buyer without anyone acting.
+- **Single server process.** SQLite WAL and full synchronization persist order intent before each payment attempt. Order IDs are UUIDs. Payment hashes are unique. Repeated requests for the same checkout reuse the order. Reads coalesce and competing writes are serialized per order. Run one instance per database.
+- **Ambiguous outcomes.** A 6-second RPC deadline bounds individual calls. A recovery loop checks active orders after startup and between passes. After 30 seconds a one-sided payment stops showing as paying. Inspect the proof and cancel remaining holds from the dashboard. A missing buyer observation stays unconfirmed. The server never blindly resends a transfer. Check the nodes manually if evidence remains unavailable.
+- **Buyer secret.** Browser-generated, stored per hash in local storage, removed when a terminal state is viewed. A scan transmits the preimage to the backend for verification and settlement. No preimage is persisted in the application ledger. Losing the device or clearing storage can prevent handover. The backend serves the browser code and remains trusted.
+- **Test wallet.** This demonstration shares a server-controlled buyer node. Server-side catalogue quotes, a 200 CKB cart ceiling, five active orders per session, 20 new orders per minute globally and a rolling 500 CKB payment-attempt budget limit exposure. The demo cookie isolates visitors for 30 days. It does not provide independent wallet signatures or production role authentication.
+- **Timing.** The requested final expiry delta defaults to 48 hours, configurable from 16 to 336. The displayed estimate uses the payment attempt time. Invoice expiry, network timing and buyer-side return confirmation are separate.
+- **Storage.** Back up the database using a SQLite-consistent snapshot. Keep SQLite files and historical orders.json private. Legacy records lack session ownership and are left untouched outside the new demo.
+- **Deployment status.** The default two-node demo pays both invoices to the merchant node. A courier fee is accounted for separately. Independent three-node routing has automated simulation coverage and still requires live verification. No mainnet or real customer data.
 
-## What is real and what is simulated
+## Next milestones
 
-- **Real:** hold invoices, payments, settling and cancelling on CKB testnet Fiber nodes.
-  The secret is created in the buyer's browser and never leaves it until the handover
-  QR code is shown.
-- **Simulated:** the courier does not run its own Fiber node. The courier-fee invoice is
-  issued by the merchant node. In production, the courier's node issues its own hold
-  invoice using `sha256(secret)` and is paid through multi-hop routing.
-- **Simulated:** the buyer's "wallet" is a Fiber node controlled by the demo backend.
-- Single-process demo store (`orders.json`) and no authentication.
-
-## Roadmap
-
-A courier node and scanning app, stablecoin (RUSD) invoices, dispute windows, a hosted
-LSP for merchants, and WhatsApp checkout links.
+Demonstrate a funded third node, move buyer approval to an independent wallet, add authenticated merchant and courier assignments, and validate failure recovery during live testnet interruptions.
