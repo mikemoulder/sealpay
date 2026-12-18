@@ -98,9 +98,10 @@ These measurements predate the SQLite and session changes. Two fnn v0.10.1 nodes
 | Order, pay, scan | Both hold invoices went Open, Received, Paid. Channel moved from 886 / 14 to 872 / 28 CKB | sealed 273 ms after paying, both Paid 126 ms after the scan |
 | Order, pay, refuse | Both invoices went Received, then Cancelled. 14 CKB was in flight, then back with the buyer | |
 | Wrong order's code | Rejected before any `settle_invoice` call | |
-| Storefront checkout, 2 lines (sandals + 2 kente stoles) | Invoices of 44 and 3 CKB went Received (buyer side `Inflight`), then Paid (buyer side `Success`) after the courier scan | sealed 273 ms, released 121 ms |
+| Storefront checkout, 2 lines (earlier drawn catalogue) | Invoices of 44 and 3 CKB went Received (buyer side `Inflight`), then Paid (buyer side `Success`) after the courier scan | sealed 273 ms, released 121 ms |
 | Storefront order refused from the shop dashboard | Invoices Cancelled, buyer side payments `Failed`, money back in the buyer's channel balance | |
 | Same storefront order through the public tunnel | Same result as on localhost | sealed 270 ms, released 118 ms |
+| Three nodes, storefront order in the browser through the public link (22:55 UTC) | Price invoice Paid on the shop's node, fee invoice Paid on the courier's own node, buyer payments `Success`. Courier's channel side went from 5 to 8 CKB | sealed 246 ms, released 222 ms, routing fee 0.003 CKB |
 
 Times are measured by the server from the API call until `get_invoice` reports the new
 state on both invoices, so they include the Fiber round trip, not just the RPC call.

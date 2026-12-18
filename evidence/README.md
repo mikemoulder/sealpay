@@ -11,10 +11,10 @@ Each link opens a JSON receipt. Times measure when the server first observed bot
 | Test | Order amount | Lock | Both Paid after release request | Result |
 |---|---:|---:|---:|---|
 | [Three-node shirt delivery](SP-cf66dd42-c578-4949-8cf7-4caca31b8ed6.json) | 13 + 3 | 247 ms | 228 ms | Both Paid / Success |
-| [Three-node shirt refusal](SP-a0b1409d-23ef-4b51-a3ae-9b54d0a487c2.json) | 13 + 3 | 245 ms | — | Both Cancelled / Failed |
+| [Three-node shirt refusal](SP-a0b1409d-23ef-4b51-a3ae-9b54d0a487c2.json) | 13 + 3 | 245 ms | n/a | Both Cancelled / Failed |
 | [Three-node ledger recovery](SP-cbeaaacf-3803-49bf-b494-214fb2b1fcac.json) | 8 + 2 | 239 ms | 221 ms | Both holds survived reopening, then settled |
 | [Two-node delivery](SP-df7726cd-9413-4db5-bbfb-8f3e24b51222.json) | 8 + 2 | 240 ms | 222 ms | Merchant received both legs |
-| [Two-node refusal](SP-5f220284-1408-434a-bf9e-3279fc4ea14d.json) | 8 + 2 | 251 ms | — | Original balances restored |
+| [Two-node refusal](SP-5f220284-1408-434a-bf9e-3279fc4ea14d.json) | 8 + 2 | 251 ms | n/a | Original balances restored |
 
 Amounts above exclude routing. In every run, a wrong code returned HTTP 400 and both holds were then observed intact. The recovery run closed an isolated HTTP server and SQLite connection, rebuilt the app against the same file, ran reconciliation, checked the same hashes and balances, and released both invoices. The Fiber nodes stayed online. The app calls settlement sequentially. A single code does not guarantee atomic settlement.
 
