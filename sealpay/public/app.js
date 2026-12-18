@@ -1,3 +1,4 @@
+import { remember, handover, finished, canScan, canCancel, qrData, states, releaseMessage } from '/handover.js';
 import { blake2b } from '/vendor/noble/blake2b.js';
 import { sha256 } from '/vendor/noble/sha256.js';
 
@@ -17,10 +18,6 @@ const ms = (n) => (n == null ? null : n < 1000 ? `${n} ms` : `${(n / 1000).toFix
 const when = (t) => new Date(t).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
 // The buyer's secrets stay on the buyer's device.
-const SECRETS_KEY = 'sealpay-secrets';
-const secrets = JSON.parse(localStorage.getItem(SECRETS_KEY) || '{}');
-const saveSecrets = () => localStorage.setItem(SECRETS_KEY, JSON.stringify(secrets));
-
 const GOODS = [
   { item: 'Handwoven kente scarf', price: 12, fee: 2, swatch: 'repeating-linear-gradient(90deg,#c7372b 0 7px,#e8b23b 7px 12px,#1f6b45 12px 18px,#1f1b16 18px 21px)' },
   { item: 'Leather sandals', price: 20, fee: 3, swatch: 'linear-gradient(135deg,#8a5a32,#c08a55)' },
@@ -56,13 +53,13 @@ const el = (html) => { const t = document.createElement('template'); t.innerHTML
 const placeOrder = (btn) => busy(btn, 'Placing order…', async () => {
   const g = GOODS[pick];
   const secret = crypto.getRandomValues(new Uint8Array(32));
+  remember(toHex(blake2b(secret, { dkLen: 32, personalization: PERSONAL })), toHex(secret));
   const o = await api('/api/orders', {
-    item: g.item, price: g.price, fee: g.fee, address, buyerName: 'Efua',
+    demo: pick, item: g.item, price: g.price, fee: g.fee, address, buyerName: 'Efua',
     priceHash: toHex(blake2b(secret, { dkLen: 32, personalization: PERSONAL })), // ckb_hash
     feeHash: toHex(sha256(secret)),
   });
-  secrets[o.id] = toHex(secret);
-  saveSecrets();
+
   focus = o.id;
 });
 const pay = (id, btn) => busy(btn, 'Sealing the payment…', async () => {
@@ -82,7 +79,9 @@ async function openScanner(id) {
   $('#scanner').hidden = false;
   $('#manual').value = '';
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const incoming = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if ($('#scanner').hidden || scanningFor !== id) { incoming.getTracks().forEach(t => t.stop()); return; }
+    stream = incoming;
     const v = $('#cam');
     v.hidden = false;
     v.srcObject = stream;
@@ -110,7 +109,7 @@ async function release(code) {
   const id = scanningFor;
   if (!code.trim()) return toast('Scan or paste the handover code first.', true);
   closeScanner();
-  try { await api(`/api/orders/${id}/settle`, { secret: code }); focus = id; }
+  try { toast(releaseMessage(await api(`/api/orders/${id}/settle`, { secret: code }))); focus = id; }
   catch (e) { toast(e.message, true); }
   refresh();
 }
@@ -130,7 +129,7 @@ function renderStory(o) {
     return;
   }
   const total = o.price + o.fee;
-  const story = {
+  const story = states[o.stage] || {
     awaiting_payment: ['Efua ordered. Now she pays.', `${o.item}, ${fmt(total)} CKB. The shop has issued two sealed invoices: ${fmt(o.price)} CKB for itself, ${fmt(o.fee)} CKB for the courier.`],
     paying: ['Sealing the payment…', `${fmt(total)} CKB is moving through the Fiber channel.`],
     locked: ['The money is sealed. The parcel is on its way.', `${fmt(total)} CKB has left Efua's wallet, but nobody can spend it. Only her handover code, scanned at the door, releases it.`],
@@ -145,8 +144,8 @@ function renderStory(o) {
   });
   if (o.metrics?.lockMs != null) facts.push(`Sealed in <b>${ms(o.metrics.lockMs)}</b>`);
   if (o.metrics?.paidMs != null) facts.push(`released in <b>${ms(o.metrics.paidMs)}</b> after the scan`);
-  if (o.stage === 'locked' && o.refundBy) facts.push(`returns to Efua by itself if not delivered by <b>${when(o.refundBy)}</b>`);
-  if (o.invoices) facts.push(`invoices on the shop's node: ${esc(o.invoices.price)} / ${esc(o.invoices.fee)}`);
+  if (o.stage === 'locked' && o.refundBy) facts.push(`estimated hold deadline <b>${when(o.refundBy)}</b>`);
+  if (o.invoices?.price) facts.push(`invoice states: ${esc(o.invoices.price)} / ${esc(o.invoices.fee)}`);
   $('#facts').innerHTML = facts.map((f) => `<span>${f}</span>`).join('');
 }
 
@@ -154,7 +153,7 @@ function renderStory(o) {
 function renderBuyer(o) {
   const box = $('#buyer');
   box.replaceChildren();
-  const fresh = !o || o.stage === 'settled' || o.stage === 'refunded';
+  const fresh = !o || finished(o);
   if (o?.stage === 'settled') box.append(el(`<p class="lead">Parcel received. You paid ${fmt(o.price + o.fee)} CKB the moment it reached your hands.</p>`));
   if (o?.stage === 'refunded') box.append(el(`<p class="lead">Order cancelled. Your ${fmt(o.price + o.fee)} CKB is back.</p>`));
   if (fresh) {
@@ -184,13 +183,13 @@ function renderBuyer(o) {
     box.append(b);
     return;
   }
-  if (o.stage === 'locked' || o.stage === 'split') {
+  if (canScan(o)) {
     box.append(el(`<p class="big sealed">${fmt(total)}<small>CKB sealed</small></p>`));
-    const mine = secrets[o.id];
+    const mine = handover(o);
     if (mine) {
       const code = `sealpay:${o.id}:${mine}`;
       box.append(el(`<p class="note">When Kofi arrives, check the parcel, then show him this code.</p>`));
-      box.append(el(`<img class="qr" src="/api/qr?d=${encodeURIComponent(code)}" alt="Handover code for ${esc(o.item)}" />`));
+      box.append(el(`<img class="qr" src="${qrData(code)}" alt="Handover code for ${esc(o.item)}" />`));
       const c = el(`<button class="plain" type="button">Copy the code instead</button>`);
       c.onclick = () => { navigator.clipboard.writeText(code); toast('Handover code copied.'); };
       box.append(c);
@@ -215,9 +214,9 @@ function renderShop() {
     const li = el(`<li class="${o.id === flashId ? 'flash' : ''}">
       <span class="what">${esc(o.item)}</span>
       <span class="amt">${fmt(o.price)} CKB</span>
-      <span class="meta"><span class="state ${o.stage}">${words[o.stage]}</span> · to ${esc(o.address || o.buyerName)}</span>
+      <span class="meta"><span class="state ${o.stage}">${states[o.stage]?.[0] || words[o.stage]}</span> · to ${esc(o.address || o.buyerName)}</span>
       <span class="side"></span></li>`);
-    if (o.stage === 'locked') {
+    if (canCancel(o)) {
       const b = el('<button class="warn">Refused at the door</button>');
       b.onclick = () => refuse(o.id, b);
       li.querySelector('.side').append(b);
@@ -233,9 +232,9 @@ function renderCourier(o) {
   const box = $('#courier');
   box.replaceChildren();
   const earned = orders.filter((x) => x.stage === 'settled').reduce((a, x) => a + x.fee, 0);
-  if (o && (o.stage === 'locked' || o.stage === 'split')) {
-    box.append(el(`<div class="job"><span class="note">Deliver to</span><b>${esc(o.address || o.buyerName)}</b><span class="note">${esc(o.item)} · your fee ${fmt(o.fee)} CKB, sealed</span></div>`));
-    box.append(el(`<p class="note">Hand over the parcel, then scan Efua's code. That one scan pays the shop and you. You carry no cash.</p>`));
+  if (o && canScan(o)) {
+    box.append(el(`<div class="job"><span class="note">${o.stage === 'locked' ? 'Deliver to' : 'Confirm payment for'}</span><b>${esc(o.address || o.buyerName)}</b><span class="note">${esc(o.item)} · your fee ${fmt(o.fee)} CKB, sealed</span></div>`));
+    box.append(el(`<p class="note">Scan the code and wait for both payments before leaving. That one scan pays the shop and you. You carry no cash.</p>`));
     const b = el(`<button class="act go push">Scan the handover code</button>`);
     b.onclick = () => openScanner(o.id);
     box.append(b);
@@ -249,11 +248,11 @@ function renderCourier(o) {
 
 // ---------- network and log ----------
 function renderNetwork(n) {
-  const ok = n.buyer?.online && n.merchant?.online;
+  const ok = n.ready;
   $('#pip').classList.toggle('on', !!ok);
   const ch = (n.buyer?.channels || []).find((c) => c.peer === n.merchant?.pubkey) || (n.buyer?.channels || [])[0];
   const ready = ch && /ready/i.test(ch.state);
-  $('#net-text').textContent = !ok ? 'Fiber nodes offline' : ready ? 'Fiber testnet, channel open' : ch ? 'Fiber testnet, channel opening' : 'Fiber testnet, no channel yet';
+  $('#net-text').textContent = !ok ? 'Fiber route unavailable' : ready ? 'Fiber testnet, channel open' : ch ? 'Fiber testnet, channel opening' : 'Fiber testnet, no channel yet';
   $('#chan').textContent = ch
     ? `Channel: buyer ${fmt(ch.local)} CKB, shop ${fmt(ch.remote)} CKB${ch.offeredLocked ? `, ${fmt(ch.offeredLocked)} CKB sealed in flight` : ''}${ready ? '' : ` (${ch.state})`}`
     : 'Channel between buyer and shop: not open yet';
@@ -278,7 +277,7 @@ function render() {
 async function refresh() {
   try {
     const [list, net, ev] = await Promise.all([api('/api/orders'), api('/api/network'), api('/api/events')]);
-    orders = list;
+    orders = list; orders.forEach(handover);
     for (const x of orders) {
       if (lastStages[x.id] && lastStages[x.id] !== x.stage) { flashId = x.id; focus = x.id; }
       lastStages[x.id] = x.stage;

@@ -1,3 +1,4 @@
+import { remember, handover, finished, canScan, canCancel, qrData, states, releaseMessage } from '/handover.js';
 // Osu Market: a normal shop whose only payment method is SealPay.
 // Checkout creates a 32-byte secret in this browser, sends only its two hashes to the shop,
 // pays both hold invoices over Fiber, and keeps the secret here as the handover code.
@@ -33,9 +34,6 @@ async function api(path, body) {
 }
 
 // The buyer's handover secrets stay in this browser. Shared with the how-it-works view.
-const SECRETS_KEY = 'sealpay-secrets';
-const secrets = () => JSON.parse(localStorage.getItem(SECRETS_KEY) || '{}');
-const keepSecret = (id, s) => localStorage.setItem(SECRETS_KEY, JSON.stringify({ ...secrets(), [id]: s }));
 const MY_ORDERS = 'osu-orders';
 const myOrders = () => JSON.parse(localStorage.getItem(MY_ORDERS) || '[]');
 
@@ -57,7 +55,7 @@ function addToCart(slug, size) {
 function paintCartCount() { $('#cart-n').textContent = cart().reduce((a, l) => a + l.qty, 0); }
 
 // ---------- router ----------
-let poll = null;
+let poll = null, generation = 0;
 function go(href) { history.pushState(null, '', href); route(); }
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href]');
@@ -70,6 +68,7 @@ document.addEventListener('click', (e) => {
 addEventListener('popstate', route);
 
 function route() {
+  generation++;
   clearInterval(poll); poll = null;
   closeScanner();
   const { pathname: p, searchParams: q } = new URL(location.href);
@@ -108,8 +107,8 @@ function home() {
   </section>
   <ol class="steps" aria-label="How paying works">
     <li><b>You pay at checkout</b><span>The money leaves your wallet but nobody can spend it yet.</span></li>
-    <li><b>It stays sealed on the way</b><span>Not the shop, not the courier. If the parcel never comes, it returns to you by itself.</span></li>
-    <li><b>Released at your door</b><span>The courier scans your code. The shop and the courier are paid in the same moment.</span></li>
+    <li><b>It stays sealed on the way</b><span>Not the shop, not the courier. If delivery fails, check the return status on your order.</span></li>
+    <li><b>Released at your door</b><span>The courier scans your code. The shop and the courier are paid after confirmation.</span></li>
   </ol>
   <div class="section-head"><h2>New at the market</h2><a href="/shop">See everything</a></div>
   <div class="grid">${PRODUCTS.slice(0, 8).map(card).join('')}</div>
@@ -157,7 +156,7 @@ function product(slug) {
       <button class="btn wide" id="add">Add to cart</button>
       <div class="promise">
         <b>Pay on delivery with SealPay</b>
-        <p>You pay at checkout, but the money is sealed in the Fiber Network until the courier scans your code at the door. If the parcel has not reached you within 48 hours, it returns to you by itself.</p>
+        <p>You pay at checkout, but the money is sealed in the Fiber Network until the courier scans your code at the door. The order page shows the estimated hold deadline.</p>
       </div>
       <p>${esc(p.about)} <span class="soft">Demo price. ${esc(p.maker)} sells the real one for $${p.realPrice.toFixed(2)}: <a href="${esc(p.url)}" target="_blank" rel="noopener">see it there</a>.</span></p>
       <ul class="facts-list">
@@ -224,18 +223,18 @@ async function checkout() {
   <div class="page-title"><h1>Checkout</h1></div>
   <div class="two">
     <form class="fields" id="co" novalidate>
-      <h2 class="step">Delivery</h2>
+      <h2 class="step">Delivery</h2><p>Testnet demo. Use fictional details only.</p>
       <label>Full name<input name="name" autocomplete="name" required value="${esc(buyer.name)}"></label>
       <label>Delivery address<input name="address" autocomplete="street-address" required value="${esc(buyer.address)}"></label>
-      <label>Note for the courier (optional)<textarea name="note" placeholder="Gate code, landmark, best time">${esc(buyer.note)}</textarea></label>
+      <label>Note for the courier (optional)<textarea name="note" placeholder="Demo only · use fictional details">${esc(buyer.note)}</textarea></label>
       <h2 class="step">Payment</h2>
       <div class="paymethod">
         <div class="head">Pay on delivery with SealPay <span>Fiber Network</span></div>
         <ol>
           <li>${ckb(total)} leaves your Fiber wallet now and is sealed. Osu Market cannot touch it yet.</li>
           <li>When the parcel arrives, check it, then show the courier your handover code.</li>
-          <li>The scan releases ${ckb(sub)} to the shop and ${ckb(DELIVERY_FEE)} to the courier, at once.</li>
-          <li>Not delivered within 48 hours? The money comes back to you on its own.</li>
+          <li>The scan requests ${ckb(sub)} to the shop and ${ckb(DELIVERY_FEE)} for delivery. Wait for both confirmations.</li>
+          <li>Delivery window <span id="window-hours">pending</span>. Check the order for return status.</li>
         </ol>
         <p class="wallet" id="wallet">Checking your Fiber wallet…</p>
       </div>
@@ -249,10 +248,11 @@ async function checkout() {
     </aside>
   </div>`;
   api('/api/network').then((n) => {
+    if ($('#window-hours')) $('#window-hours').textContent = n.windowHours + ' hours';
     const ch = (n.buyer?.channels || []).find((c) => /ready/i.test(c.state));
-    $('#wallet') && ($('#wallet').textContent = ch
+    $('#wallet') && ($('#wallet').textContent = n.ready && ch
       ? `From Fiber wallet ${n.buyer.name || 'sealpay-buyer'}: ${ckb(ch.local)} available to spend in its channel.`
-      : 'Your Fiber wallet has no open channel right now, so payment will fail.');
+      : 'The configured Fiber route is not ready.');
   }).catch(() => {});
   $('#co').onsubmit = async (e) => {
     e.preventDefault();
@@ -277,17 +277,19 @@ async function placeOrder(lines, sub) {
     const feeHash = toHex(sha256(secret));
     mark(0, 'ok'); mark(at = 1, 'now');
     const item = lines.length === 1 ? lineName(lines[0]) : `${lineName(lines[0])} and ${lines.length - 1} more`;
+    remember(priceHash, toHex(secret));
     const o = await api('/api/orders', {
       item, price: sub, fee: DELIVERY_FEE, priceHash, feeHash, buyerName: buyer.name,
       address: buyer.address + (buyer.note ? ` (${buyer.note})` : ''),
-      items: lines.map((l) => ({ name: lineName(l), qty: l.qty, price: l.p.price, slug: l.slug })),
+      items: lines.map((l) => ({ name: lineName(l), qty: l.qty, size: l.size, slug: l.slug })),
     });
     id = o.id;
-    keepSecret(id, toHex(secret));
+    if (o.stage !== "awaiting_payment") return go("/order/" + id);
     localStorage.setItem(MY_ORDERS, JSON.stringify([id, ...myOrders()].slice(0, 20)));
-    saveCart([]);
+
     mark(1, 'ok'); mark(at = 2, 'now');
-    await api(`/api/orders/${id}/pay`, {});
+    const paid = await api(`/api/orders/${id}/pay`, {});
+    if (paid.stage === "locked") saveCart([]);
     mark(2, 'ok');
     go(`/order/${id}`);
   } catch (e) {
@@ -302,7 +304,7 @@ const HEAD = {
   awaiting_payment: ['Waiting for your payment', 'Your order is placed and the shop has issued its two sealed invoices. Pay to send the parcel on its way.'],
   paying: ['Sealing your payment…', 'Your CKB is moving through the Fiber channel to the shop\'s node, where it will be held.'],
   locked: ['Paid and sealed. Your parcel is on its way.', 'The money has left your wallet, but nobody can spend it. When Kofi arrives, check the parcel and show him the code below.'],
-  settled: ['Delivered. Payment released.', 'The courier scanned your code at the door. The shop and the courier were paid in the same moment.'],
+  settled: ['Delivered. Payment released.', 'The courier scanned your code at the door. The shop and the courier were paid after confirmation.'],
   refunded: ['Cancelled. Your money is back.', 'The delivery was refused, so the shop cancelled both sealed invoices and the payment returned to your wallet.'],
   split: ['Release paused', 'The two sealed invoices disagree, so SealPay refuses to release either. A second scan finishes a release that stopped halfway.'],
 };
@@ -319,27 +321,33 @@ function trackHtml(o) {
 async function orderPage(id) {
   document.title = `Order ${id} | Osu Market`;
   view.innerHTML = '<div class="order-head"><span class="id">Loading order…</span></div>';
+  const epoch = generation;
   const paint = async () => {
-    let o, st;
-    try { [o, st] = await Promise.all([api(`/api/orders/${id}`), api(`/api/orders/${id}/status`).catch(() => null)]); }
-    catch (e) { view.innerHTML = `<div class="empty"><h1>Order not found</h1><p class="soft">${esc(e.message)}</p><a class="btn" href="/shop">Back to the shop</a></div>`; clearInterval(poll); return; }
+    if (epoch !== generation) return;
+    let o;
+    try { o = await api(`/api/orders/${id}`); if (epoch !== generation) return; }
+    catch (e) { if (epoch !== generation) return; view.innerHTML = `<div class="empty"><h1>Order not found</h1><p class="soft">${esc(e.message)}</p><a class="btn" href="/shop">Back to the shop</a></div>`; clearInterval(poll); return; }
     if (document.activeElement?.closest('#view input')) return;
     const total = o.price + o.fee;
-    const mine = secrets()[o.id];
-    const head = HEAD[o.stage] || [o.stage, ''];
+    const mine = handover(o);
+    const head = states[o.stage] || HEAD[o.stage] || [o.stage, ''];
     const items = o.items || [{ name: o.item, qty: 1, price: o.price }];
     let main = '';
-    if (o.stage === 'locked' || o.stage === 'split') {
+    if (canScan(o)) {
+      const label = o.stage === "locked" ? ckb(total) + " sealed" : head[0];
       const code = mine && `sealpay:${o.id}:${mine}`;
       main = code
-        ? `<section class="handover"><img class="qr" src="/api/qr?d=${encodeURIComponent(code)}" alt="Handover code for order ${esc(o.id)}" /><div><span class="sealed-amt">${ckb(total)} sealed</span><h2>Your handover code</h2><p>Show this to the courier only after you have checked the parcel. This code is the payment: scanning it releases the money.</p><p class="small">Not delivered by <b>${o.refundBy ? day(o.refundBy) : 'the end of the delivery window'}</b>? The payment returns to you on its own.</p><p style="margin-top:12px"><button class="link" id="copy">Copy the code instead</button></p></div></section>`
-        : `<section class="card-box"><h2>${ckb(total)} sealed</h2><p class="soft">The handover code lives on the device that placed this order.</p></section>`;
+        ? `<section class="handover"><img class="qr" src="${qrData(code)}" alt="Handover code for order ${esc(o.id)}" /><div><span class="sealed-amt">${label}</span><h2>Your handover code</h2><p>Show this to the courier only after you have checked the parcel. This code is the payment: scanning it releases the money.</p><p class="small">Estimated hold deadline <b>${o.refundBy ? day(o.refundBy) : 'the end of the delivery window'}</b>. Check the proof below for confirmation.</p><p style="margin-top:12px"><button class="link" id="copy">Copy the code instead</button></p></div></section>`
+        : `<section class="card-box"><h2>${label}</h2><p class="soft">The handover code lives on the device that placed this order.</p></section>`;
     } else if (o.stage === 'awaiting_payment') {
       main = `<section class="card-box"><h2>${ckb(total)} to pay</h2><p class="soft">Paying seals the money in the Fiber Network. Nobody can spend it until you hand over your code.</p><button class="btn seal" id="pay">Seal ${ckb(total)}</button></section>`;
     }
+    if (o.stage === 'split' && canCancel(o)) {
+      main = '<section class="card-box"><a class="btn warn" href="/admin">Review and cancel remaining holds</a></section>';
+    }
     view.innerHTML = `
     <div class="order-head"><span class="id">Order ${esc(o.id)} · ${day(o.createdAt)}</span><h1>${head[0]}</h1><p>${head[1]}</p></div>
-    ${trackHtml(o)}
+    ${HEAD[o.stage] && o.stage !== "split" ? trackHtml(o) : ""}
     <div class="two">
       <div style="display:grid;gap:18px">${main}
         <section class="card-box"><h2>Deliver to</h2><p>${esc(o.buyerName)}<br><span class="soft">${esc(o.address)}</span></p></section>
@@ -349,17 +357,16 @@ async function orderPage(id) {
         ${summaryFor(o)}
       </aside>
     </div>
-    ${proofHtml(o, st)}`;
+    ${proofHtml(o, o)}`;
     $('#copy') && ($('#copy').onclick = () => { navigator.clipboard.writeText(`sealpay:${o.id}:${mine}`); toast('Handover code copied.'); });
     $('#pay') && ($('#pay').onclick = async (e) => {
       e.target.disabled = true; e.target.textContent = 'Sealing…';
       try { await api(`/api/orders/${o.id}/pay`, {}); } catch (err) { toast(err.message, true); }
       paint();
     });
-    if (['settled', 'refunded'].includes(o.stage)) { clearInterval(poll); poll = null; }
+    if (finished(o)) { clearInterval(poll); poll = null; return true; }
   };
-  await paint();
-  if (!poll) poll = setInterval(paint, 2500);
+  if (!await paint() && epoch === generation) poll = setInterval(paint, 2500);
 }
 const summaryFor = (o) => `<div class="sum"><div><span>Items, to the shop</span><span>${ckb(o.price)}</span></div><div><span>Delivery, to the courier</span><span>${ckb(o.fee)}</span></div><div class="total"><span>Total</span><span>${ckb(o.price + o.fee)}</span></div></div>`;
 
@@ -370,9 +377,9 @@ function proofHtml(o, st) {
   const who = { buyer: 'You', merchant: 'Shop', courier: 'Courier' };
   return `<section class="proof" id="proof">
     <h2>Proof on the Fiber Network</h2>
-    <p>Read live from the two testnet nodes, not from this shop's records. Both invoices are locked to hashes of one secret made in your browser: the shop's with <code>ckb_hash</code>, the courier's with <code>sha256</code>. The shop never saw the secret until the courier scanned it.</p>
+    <p>Last verified testnet observations. The fee invoice is issued by the ${o.feeNode} node. Both invoices are locked to hashes of one secret made in your browser: the shop's with <code>ckb_hash</code>, the courier's with <code>sha256</code>. This device generates the QR locally.</p>
     <div class="scroll"><table class="ledger">
-      <thead><tr><th>Sealed invoice</th><th>Amount</th><th>Payment hash</th><th>Shop's node</th><th>Your node</th></tr></thead>
+      <thead><tr><th>Sealed invoice</th><th>Amount</th><th>Payment hash</th><th>Invoice issuer</th><th>Your node</th></tr></thead>
       <tbody>
         <tr><td>Shop's share <span class="soft small">ckb_hash</span></td><td>${ckb(o.price)}</td><td><code title="${esc(o.priceHash)}">${short(o.priceHash)}</code></td><td><span class="state ${esc(inv.price)}">${esc(inv.price || '…')}</span></td><td><span class="state ${esc(pay.price)}">${esc(pay.price || 'not sent')}</span></td></tr>
         <tr><td>Courier's fee <span class="soft small">sha256</span></td><td>${ckb(o.fee)}</td><td><code title="${esc(o.feeHash)}">${short(o.feeHash)}</code></td><td><span class="state ${esc(inv.fee)}">${esc(inv.fee || '…')}</span></td><td><span class="state ${esc(pay.fee)}">${esc(pay.fee || 'not sent')}</span></td></tr>
@@ -380,7 +387,7 @@ function proofHtml(o, st) {
     <ul class="facts-list">
       ${o.metrics?.lockMs != null ? `<li><span>Sealed after paying</span><span>${ms(o.metrics.lockMs)}</span></li>` : ''}
       ${o.metrics?.paidMs != null ? `<li><span>Both released after the scan</span><span>${ms(o.metrics.paidMs)}</span></li>` : ''}
-      <li><span>Delivery window on both invoices</span><span>${o.windowHours || 48} hours, then the payment returns to you</span></li>
+      <li><span>Delivery window on both invoices</span><span>${o.windowHours || 48} hours, check return status after expiry</span></li>
       <li><span>Network</span><span>Fiber testnet (fnn v0.10.1), currency Fibt</span></li>
     </ul>
     ${ev.length ? `<ol class="timeline">${ev.map((e) => `<li><time>${clock(e.t)}</time><span class="who">${who[e.who] || esc(e.who)}</span><span>${esc(e.text)}</span></li>`).join('')}</ol>` : ''}
@@ -401,7 +408,7 @@ async function openScanner(o, done) {
   const box = document.createElement('div');
   box.className = 'scanner'; box.id = 'scanner';
   box.innerHTML = `<div class="box" role="dialog" aria-label="Scan handover code">
-    <b>Scan ${esc(o.buyerName)}'s handover code</b>
+    <b>Scan a handover code</b>
     <video id="cam" playsinline muted></video><canvas id="camcanvas" hidden></canvas>
     <p class="small soft">No camera? Paste the code.</p>
     <div class="row"><input id="manual" placeholder="sealpay:${esc(o.id)}:0x…" aria-label="Handover code" /><button class="btn go" id="manual-go">Release</button></div>
@@ -410,7 +417,9 @@ async function openScanner(o, done) {
   const release = async (code) => {
     if (!code.trim()) return toast('Scan or paste the handover code first.', true);
     closeScanner();
-    try { await api(`/api/orders/${o.id}/settle`, { secret: code.trim() }); toast(`Delivered. ${ckb(o.fee)} is yours.`); }
+    const id = o.id || code.trim().match(/^sealpay:(SP-[a-f0-9-]+):/i)?.[1];
+    if (!id) return toast('Use the full handover code.', true);
+    try { toast(releaseMessage(await api(`/api/orders/${id}/settle`, { secret: code.trim() }))); }
     catch (e) { toast(e.message, true); }
     done();
   };
@@ -418,7 +427,9 @@ async function openScanner(o, done) {
   $('#manual').onkeydown = (e) => { if (e.key === 'Enter') release($('#manual').value); };
   $('#scan-close').onclick = closeScanner;
   try {
-    scan.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if (!box.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
+    scan.stream = stream;
     const v = $('#cam'); v.srcObject = scan.stream; await v.play();
     const c = $('#camcanvas'), ctx = c.getContext('2d', { willReadFrequently: true });
     const tick = () => {
@@ -435,36 +446,46 @@ async function openScanner(o, done) {
 }
 async function courier() {
   document.title = 'Courier | Osu Market';
+  const epoch = generation;
   const paint = async () => {
+    if (epoch !== generation) return;
     if ($('#scanner')) return;
     let orders = [];
     try { orders = await api('/api/orders'); } catch (e) { toast(e.message, true); }
-    const jobs = orders.filter((o) => o.stage === 'locked' || o.stage === 'split');
+    if (epoch !== generation || $('#scanner')) return;
+    orders.forEach(handover);
+    const jobs = orders.filter((o) => canScan(o));
     const done = orders.filter((o) => o.stage === 'settled');
     const earned = done.reduce((a, o) => a + o.fee, 0);
     view.innerHTML = `<div class="phone-app">
       <div class="app-head"><div><span class="soft small">Osu Market courier</span><h1>Kofi</h1></div><span class="soft small">Cash carried: none</span></div>
       <div class="earn"><div><span>Earned on handover</span><br><strong>${ckb(earned)}</strong></div><span>${done.length} delivered</span></div>
-      <h2 class="step">To deliver (${jobs.length})</h2>
-      ${jobs.length ? jobs.map((o) => `<article class="job"><span class="meta">${esc(o.id)} · for ${esc(o.buyerName)}</span><span class="addr">${esc(o.address)}</span><span class="meta">${esc(o.item)} · your fee ${ckb(o.fee)}, sealed with the payment</span><button class="btn go wide" data-scan="${o.id}">Scan handover code</button></article>`).join('')
+      <button class="btn wide" id="other-scan">Scan a code from another device</button>
+      <h2 class="step">Ready to deliver (${jobs.filter(o => o.stage === 'locked').length})</h2>
+      ${jobs.length ? jobs.map((o) => `<article class="job"><b>${o.stage === "locked" ? "Ready" : "Payment recovery · rescan only"}</b><span class="meta">${esc(o.id)} · for ${esc(o.buyerName)}</span><span class="addr">${esc(o.address)}</span><span class="meta">${esc(o.item)} · your fee ${ckb(o.fee)}, sealed with the payment</span><button class="btn go wide" data-scan="${o.id}">Scan handover code</button></article>`).join('')
         : '<p class="soft">No parcels right now. A job appears here once the buyer\'s payment is sealed, so you never carry an unpaid parcel.</p>'}
       ${done.length ? `<h2 class="step">Delivered</h2>${done.slice(0, 6).map((o) => `<article class="job done"><span class="meta">${esc(o.id)} · ${esc(o.buyerName)}</span><span>${esc(o.address)}</span><span class="state Paid">${ckb(o.fee)} received</span></article>`).join('')}` : ''}
     </div>`;
+    $('#other-scan').onclick = () => openScanner({ id: '' }, paint);
     view.querySelectorAll('[data-scan]').forEach((b) => (b.onclick = () => openScanner(jobs.find((o) => o.id === b.dataset.scan), paint)));
   };
   await paint();
-  poll = setInterval(paint, 3000);
+  if (epoch === generation) poll = setInterval(paint, 3000);
 }
 
 // ---------- shop dashboard ----------
 async function admin() {
   document.title = 'Shop dashboard | Osu Market';
   const words = { awaiting_payment: 'Waiting for payment', paying: 'Payment arriving', locked: 'Sealed, on the road', settled: 'Paid on handover', refunded: 'Returned to buyer', split: 'Release blocked' };
+  const epoch = generation;
   const paint = async () => {
+    if (epoch !== generation) return;
     let orders = [], net = {};
     try { [orders, net] = await Promise.all([api('/api/orders'), api('/api/network')]); } catch (e) { toast(e.message, true); }
+    if (epoch !== generation) return;
+    orders.forEach(handover);
     const sum = (st, f) => orders.filter((o) => o.stage === st).reduce((a, o) => a + f(o), 0);
-    const ch = (net.merchant?.channels || [])[0];
+    const ch = net.merchant?.channels?.find(c => c.peer === net.buyer?.pubkey);
     view.innerHTML = `
     <div class="page-title"><h1>Shop dashboard</h1><span class="soft">Osu Market</span></div>
     <p class="soft small" style="margin-bottom:12px">${ch ? `Fiber channel ${esc(ch.state)}: shop side ${ckb(ch.local)}, buyer side ${ckb(ch.remote)}${ch.receivedLocked ? `, ${ckb(ch.receivedLocked)} held in flight` : ''}` : 'Shop node not reachable'}</p>
@@ -476,24 +497,24 @@ async function admin() {
     </div>
     ${orders.length ? `<div class="scroll"><table class="ledger">
       <thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>To shop</th><th>To courier</th><th>Status</th><th></th></tr></thead>
-      <tbody>${orders.map((o) => `<tr><td><a href="/order/${o.id}">${esc(o.id)}</a></td><td>${esc(o.buyerName)}<div class="soft small">${esc(o.address)}</div></td><td>${esc(o.item)}</td><td>${ckb(o.price)}</td><td>${ckb(o.fee)}</td><td><span class="state ${o.stage}">${words[o.stage] || o.stage}</span></td><td>${o.stage === 'locked' ? `<button class="btn warn" data-refuse="${o.id}">Refused at door</button>` : ''}</td></tr>`).join('')}</tbody>
+      <tbody>${orders.map((o) => `<tr><td><a href="/order/${o.id}">${esc(o.id)}</a></td><td>${esc(o.buyerName)}<div class="soft small">${esc(o.address)}</div></td><td>${esc(o.item)}</td><td>${ckb(o.price)}</td><td>${ckb(o.fee)}</td><td><span class="state ${o.stage}">${states[o.stage]?.[0] || words[o.stage] || o.stage}</span></td><td>${canCancel(o) ? `<button class="btn warn" data-refuse="${o.id}">${o.stage === 'locked' ? 'Refused at door' : 'Cancel order'}</button>` : ''}</td></tr>`).join('')}</tbody>
     </table></div>` : '<p class="soft">No orders yet.</p>'}`;
     view.querySelectorAll('[data-refuse]').forEach((b) => (b.onclick = async () => {
       b.disabled = true; b.textContent = 'Returning…';
-      try { await api(`/api/orders/${b.dataset.refuse}/cancel`, {}); toast('Both sealed invoices cancelled. The buyer has the money back.'); }
+      try { const result = await api(`/api/orders/${b.dataset.refuse}/cancel`, {}); toast(states[result.stage]?.[0] || 'Checking return'); }
       catch (e) { toast(e.message, true); }
       paint();
     }));
   };
   await paint();
-  poll = setInterval(paint, 3000);
+  if (epoch === generation) poll = setInterval(paint, 3000);
 }
 
 // ---------- network pip ----------
 async function pip() {
   try {
     const n = await api('/api/network');
-    const ok = n.buyer?.online && n.merchant?.online && (n.buyer.channels || []).some((c) => /ready/i.test(c.state));
+    const ok = n.ready;
     $('#pip').classList.toggle('on', !!ok);
   } catch { $('#pip').classList.remove('on'); }
 }
