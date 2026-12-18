@@ -6,7 +6,17 @@ at the same time, with no escrow company in the middle.**
 
 Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026).
 
-**Live demo:** https://quarterly-people-wise-conjunction.trycloudflare.com (served from the team's machine through a Cloudflare tunnel, with the two testnet Fiber nodes running behind it). Open `?view=courier` on a phone to scan with the camera.
+**Live demo:** https://quarterly-people-wise-conjunction.trycloudflare.com (served from the team's machine through a Cloudflare tunnel, with the two testnet Fiber nodes running behind it, so every payment in the demo is a real Fiber payment).
+
+## Try it in two minutes
+
+The demo is **Osu Market**, an ordinary online shop whose payment method is SealPay.
+
+1. **Shop.** Add a piece or two to the cart and check out. The checkout button reads "Seal 47 CKB and place order".
+2. **Order page.** The money is now sealed. You see your handover QR code, the date the payment returns to you if nothing arrives, and a **proof table read live from both Fiber nodes**: each invoice `Received` on the shop's node, each payment `Inflight` on yours.
+3. **Courier app** (`/courier`, best on a phone). Kofi sees the parcel only once it is paid. He scans the buyer's code (or pastes it) and both invoices settle: the proof table turns `Paid` and `Success`.
+4. **Shop dashboard** (`/admin`). Money sealed on the road, paid out, returned. "Refused at door" cancels both invoices and the buyer's payment fails back to them.
+5. **`/how-it-works`** shows buyer, shop and courier side by side around one order, for a quick look at all three at once.
 
 ## How it uses Fiber
 
@@ -42,7 +52,7 @@ cd sealpay && npm install
 node server.js                    # http://localhost:3000
 ```
 
-Views: `/` (all three roles side by side), `/?view=buyer`, `/?view=merchant`, `/?view=courier`.
+Pages: `/` shop, `/cart`, `/checkout`, `/order/:id` (handover code and proof), `/courier`, `/admin`, `/how-it-works` (all three roles side by side).
 
 ## Tested on CKB testnet (18 Dec 2026)
 
@@ -53,6 +63,9 @@ Two fnn v0.10.1 nodes, one 1,000 CKB channel from buyer to shop.
 | Order, pay, scan | Both hold invoices went Open, Received, Paid. Channel moved from 886 / 14 to 872 / 28 CKB | sealed 273 ms after paying, both Paid 126 ms after the scan |
 | Order, pay, refuse | Both invoices went Received, then Cancelled. 14 CKB was in flight, then back with the buyer | |
 | Wrong order's code | Rejected before any `settle_invoice` call | |
+| Storefront checkout, 2 lines (sandals + 2 kente stoles) | Invoices of 44 and 3 CKB went Received (buyer side `Inflight`), then Paid (buyer side `Success`) after the courier scan | sealed 273 ms, released 121 ms |
+| Storefront order refused from the shop dashboard | Invoices Cancelled, buyer side payments `Failed`, money back in the buyer's channel balance | |
+| Same storefront order through the public tunnel | Same result as on localhost | sealed 270 ms, released 118 ms |
 
 Times are measured by the server from the API call until `get_invoice` reports the new
 state on both invoices, so they include the Fiber round trip, not just the RPC call.
