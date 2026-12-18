@@ -4,6 +4,8 @@
 
 Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026).
 
+**Code:** https://github.com/MikeMoulder/sealpay
+
 **Live demo:** https://quarterly-people-wise-conjunction.trycloudflare.com (served from the team's machine through a Cloudflare tunnel, with buyer, shop and courier Fiber nodes running on testnet, so every payment in the demo is a real Fiber payment).
 
 ## Verified three-node delivery
