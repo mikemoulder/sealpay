@@ -109,9 +109,49 @@ app.get('/api/network', wrap(async (req, res) => {
 
 app.get('/api/events', (req, res) => res.json(events.slice(-60)));
 
-// List orders with live invoice status
+// ---------- the node is the source of truth ----------
+// An order's stage is derived from the two invoice states on the merchant node, not
+// from what this server last did. Open+Open: waiting for payment. Received+Received:
+// locked. Paid+Paid: released. Cancelled/Expired: returned. Anything else is a split
+// state that must never be released, and is shown as such.
+async function invoiceStatus(hash) {
+  try { return (await rpc(MERCHANT_RPC, 'get_invoice', { payment_hash: hash })).status; }
+  catch { return 'Unknown'; }
+}
+function stageFrom(p, f) {
+  if (p === 'Paid' && f === 'Paid') return 'settled';
+  if (p === 'Received' && f === 'Received') return 'locked';
+  if (p === 'Open' && f === 'Open') return 'awaiting_payment';
+  if (['Cancelled', 'Expired'].includes(p) && ['Cancelled', 'Expired'].includes(f)) return 'refunded';
+  return 'split';
+}
+async function reconcile(o) {
+  if (o.stage === 'settled' || o.stage === 'refunded') return o; // final states
+  const [p, f] = await Promise.all([invoiceStatus(o.priceHash), invoiceStatus(o.feeHash)]);
+  o.invoices = { price: p, fee: f };
+  if (p === 'Unknown' || f === 'Unknown') return o; // node unreachable: keep the last known stage
+  const stage = stageFrom(p, f);
+  // A payment in flight shows Open on one invoice for a moment: do not call that split.
+  if (stage === 'split' && o.stage === 'paying') return o;
+  if (stage !== o.stage) {
+    if (stage === 'locked' && o.paySentAt && !o.metrics?.lockMs) o.metrics = { ...o.metrics, lockMs: Date.now() - o.paySentAt };
+    o.stage = stage;
+    o.history.push({ t: Date.now(), stage, invoices: o.invoices });
+    if (stage === 'locked') {
+      o.lockedAt = Date.now();
+      o.refundBy = o.lockedAt + (o.windowHours || 48) * 3600 * 1000;
+      log(o.id, 'merchant', `both hold invoices Received: ${o.price + o.fee} CKB locked, auto-refund by ${new Date(o.refundBy).toISOString().slice(0, 16)}Z`);
+    }
+    if (stage === 'split') log(o.id, 'merchant', `invoices disagree (price ${p}, fee ${f}): release blocked`);
+    save();
+  }
+  return o;
+}
+
 app.get('/api/orders', wrap(async (req, res) => {
-  res.json(Object.values(orders).sort((a, b) => b.createdAt - a.createdAt));
+  const list = Object.values(orders).sort((a, b) => b.createdAt - a.createdAt);
+  await Promise.all(list.map(reconcile));
+  res.json(list);
 }));
 
 // 1. Checkout: buyer sends only the two hashes of its secret. The merchant node issues two HOLD invoices.
@@ -155,16 +195,24 @@ app.post('/api/orders', wrap(async (req, res) => {
 app.post('/api/orders/:id/pay', wrap(async (req, res) => {
   const o = orders[req.params.id];
   if (!o) throw new Error('order not found');
+  if (o.stage !== 'awaiting_payment') throw new Error(`order ${o.id} is not waiting for payment`);
+  o.stage = 'paying';
+  o.paySentAt = Date.now();
+  o.history.push({ t: o.paySentAt, stage: 'paying' });
   const results = [];
   for (const inv of [o.priceInvoice, o.feeInvoice]) {
     const r = await rpc(BUYER_RPC, 'send_payment', { invoice: inv, timeout: hex(60 * 60 * 24) });
     results.push(r);
   }
-  o.stage = 'locked';
   o.paymentStatus = results.map((r) => r.status);
-  o.history.push({ t: Date.now(), stage: 'locked' });
   save();
-  log(o.id, 'buyer', `paid ${o.price + o.fee} CKB over Fiber, funds locked in the network until handover`);
+  log(o.id, 'buyer', `send_payment ×2 for ${o.price + o.fee} CKB (${o.paymentStatus.join(', ')}). Waiting for the shop's node to hold both`);
+  // The stage moves to "locked" only when the merchant node reports both invoices Received.
+  const until = Date.now() + 20000;
+  while (Date.now() < until && o.stage === 'paying') {
+    await reconcile(o);
+    if (o.stage === 'paying') await new Promise((r) => setTimeout(r, 250));
+  }
   res.json(o);
 }));
 
