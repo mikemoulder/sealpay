@@ -229,13 +229,38 @@ app.post('/api/orders/:id/settle', wrap(async (req, res) => {
   secret = secret.toLowerCase();
   const { priceHash, feeHash } = hashesOf(secret);
   if (priceHash !== o.priceHash || feeHash !== o.feeHash) throw new Error('wrong secret: this QR does not unlock this order');
+
+  // Release both or neither: read both invoices from the node first. Only when BOTH are
+  // Received (funds held) do we settle. A half-paid order is never released.
+  const t0 = Date.now();
+  const [p, f] = await Promise.all([invoiceStatus(o.priceHash), invoiceStatus(o.feeHash)]);
+  if (p !== 'Received' || f !== 'Received')
+    throw new Error(`not released: the shop's node reports price ${p} and fee ${f}, both must be Received`);
   await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.priceHash, payment_preimage: secret });
-  await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.feeHash, payment_preimage: secret });
-  o.stage = 'settled';
+  try {
+    await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.feeHash, payment_preimage: secret });
+  } catch (e) {
+    // The price is already released. The fee keeps its preimage on record so a retry settles it.
+    o.stage = 'split';
+    o.history.push({ t: Date.now(), stage: 'split', error: e.message });
+    save();
+    log(o.id, 'courier', `price released but the fee settle failed (${e.message}). Retry the scan to finish`);
+    throw new Error('price released, fee settle failed: scan again to finish');
+  }
+  const settleMs = Date.now() - t0;
+  // Measure until the node reports both Paid, so the number is end to end, not the RPC call alone.
+  let paidMs = null;
+  for (const until = Date.now() + 10000; Date.now() < until;) {
+    const [pp, ff] = await Promise.all([invoiceStatus(o.priceHash), invoiceStatus(o.feeHash)]);
+    if (pp === 'Paid' && ff === 'Paid') { paidMs = Date.now() - t0; break; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  o.metrics = { ...o.metrics, settleMs, paidMs };
+  o.stage = paidMs != null ? 'settled' : o.stage;
   o.settledAt = Date.now();
-  o.history.push({ t: Date.now(), stage: 'settled' });
+  o.history.push({ t: Date.now(), stage: o.stage });
   save();
-  log(o.id, 'courier', `scanned the handover code, settle_invoice ×2: ${o.price} CKB to the shop and ${o.fee} CKB to the courier`);
+  log(o.id, 'courier', `scanned the handover code: settle_invoice ×2 in ${settleMs} ms, both invoices Paid after ${paidMs ?? 'more than 10000'} ms. ${o.price} CKB to the shop, ${o.fee} CKB courier fee`);
   res.json(o);
 }));
 
@@ -243,6 +268,7 @@ app.post('/api/orders/:id/settle', wrap(async (req, res) => {
 app.post('/api/orders/:id/cancel', wrap(async (req, res) => {
   const o = orders[req.params.id];
   if (!o) throw new Error('order not found');
+  if (o.stage === 'settled') throw new Error('already handed over and paid, nothing to return');
   for (const h of [o.priceHash, o.feeHash]) {
     try { await rpc(MERCHANT_RPC, 'cancel_invoice', { payment_hash: h }); }
     catch (e) { log(o.id, 'merchant', `cancel ${h.slice(0, 10)}… failed: ${e.message}`); throw e; }
