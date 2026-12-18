@@ -1,0 +1,230 @@
+// SealPay backend: cash on delivery, without the cash, on the Fiber Network.
+//
+// Roles in the demo:
+//   buyer node    (BUYER_RPC)    pays the hold invoices
+//   merchant node (MERCHANT_RPC) issues the hold invoices: the item price and the courier fee
+// One secret (preimage) created in the buyer's browser releases BOTH invoices:
+//   price invoice -> payment_hash = ckb_hash(secret)   (hash_algorithm: ckb_hash)
+//   fee invoice   -> payment_hash = sha256(secret)     (hash_algorithm: sha256)
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const QRCode = require('qrcode');
+const { blake2b } = require('@noble/hashes/blake2b');
+
+const PORT = process.env.PORT || 3000;
+const BUYER_RPC = process.env.BUYER_RPC || 'http://127.0.0.1:8227';
+const MERCHANT_RPC = process.env.MERCHANT_RPC || 'http://127.0.0.1:8237';
+const CURRENCY = process.env.FIBER_CURRENCY || 'Fibt';
+const SHANNONS = 100000000n; // 1 CKB
+const DB_FILE = path.join(__dirname, 'orders.json');
+
+// ---------- Fiber JSON-RPC ----------
+let rpcId = 0;
+async function rpc(url, method, params = {}) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params: [params] }),
+  });
+  const body = await res.json();
+  if (body.error) {
+    const err = new Error(`${method}: ${body.error.message}${body.error.data ? ' (' + JSON.stringify(body.error.data) + ')' : ''}`);
+    err.rpc = body.error;
+    throw err;
+  }
+  return body.result;
+}
+const hex = (n) => '0x' + BigInt(n).toString(16);
+const ckb = (h) => (h == null ? null : Number(BigInt(h)) / 1e8);
+
+// ---------- hashes ----------
+const PERSONAL = new TextEncoder().encode('ckb-default-hash');
+function ckbHash(bytes) {
+  return Buffer.from(blake2b(bytes, { dkLen: 32, personalization: PERSONAL })).toString('hex');
+}
+function sha256(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+function hashesOf(preimageHex) {
+  const b = Buffer.from(preimageHex.replace(/^0x/, ''), 'hex');
+  if (b.length !== 32) throw new Error('secret must be 32 bytes');
+  return { priceHash: '0x' + ckbHash(b), feeHash: '0x' + sha256(b) };
+}
+
+// ---------- order store ----------
+let orders = {};
+try { orders = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { orders = {}; }
+const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(orders, null, 2));
+const events = []; // activity log for the live feed
+function log(orderId, who, text) {
+  events.push({ t: Date.now(), orderId, who, text });
+  if (events.length > 200) events.shift();
+  console.log(`[${who}] ${orderId || ''} ${text}`);
+}
+
+// ---------- app ----------
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/vendor/noble', express.static(path.join(__dirname, 'node_modules/@noble/hashes/esm')));
+app.use('/vendor/jsqr', express.static(path.join(__dirname, 'node_modules/jsqr/dist')));
+
+const wrap = (fn) => (req, res) =>
+  fn(req, res).catch((e) => {
+    console.error(e.message);
+    res.status(400).json({ error: e.message });
+  });
+
+// Network status: nodes, the channel between them and balances
+app.get('/api/network', wrap(async (req, res) => {
+  const out = {};
+  for (const [role, url] of [['buyer', BUYER_RPC], ['merchant', MERCHANT_RPC]]) {
+    try {
+      const info = await rpc(url, 'node_info', {});
+      const { channels } = await rpc(url, 'list_channels', {});
+      out[role] = {
+        online: true,
+        pubkey: info.pubkey,
+        name: info.node_name,
+        peers: Number(BigInt(info.peers_count)),
+        channels: channels.map((c) => ({
+          id: c.channel_id,
+          peer: c.pubkey,
+          state: c.state?.state_name || c.state,
+          local: ckb(c.local_balance),
+          remote: ckb(c.remote_balance),
+          offeredLocked: ckb(c.offered_tlc_balance),
+          receivedLocked: ckb(c.received_tlc_balance),
+          pendingTlcs: (c.pending_tlcs || []).length,
+        })),
+      };
+    } catch (e) {
+      out[role] = { online: false, error: e.message };
+    }
+  }
+  res.json(out);
+}));
+
+app.get('/api/events', (req, res) => res.json(events.slice(-60)));
+
+// List orders with live invoice status
+app.get('/api/orders', wrap(async (req, res) => {
+  res.json(Object.values(orders).sort((a, b) => b.createdAt - a.createdAt));
+}));
+
+// 1. Checkout: buyer sends only the two hashes of its secret. The merchant node issues two HOLD invoices.
+app.post('/api/orders', wrap(async (req, res) => {
+  const { item, price, fee, priceHash, feeHash, buyerName, address } = req.body;
+  if (!/^0x[0-9a-f]{64}$/.test(priceHash || '') || !/^0x[0-9a-f]{64}$/.test(feeHash || ''))
+    throw new Error('priceHash and feeHash must be 32-byte hex');
+  const id = 'SP-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+  const priceShannons = BigInt(Math.round(Number(price) * 1e8));
+  const feeShannons = BigInt(Math.round(Number(fee) * 1e8));
+  const expiry = 60 * 60 * 24; // invoice can be paid within 24h
+
+  const priceInv = await rpc(MERCHANT_RPC, 'new_invoice', {
+    amount: hex(priceShannons),
+    currency: CURRENCY,
+    description: `SealPay ${id}: ${item}`,
+    payment_hash: priceHash,
+    hash_algorithm: 'ckb_hash',
+    expiry: hex(expiry),
+  });
+  const feeInv = await rpc(MERCHANT_RPC, 'new_invoice', {
+    amount: hex(feeShannons),
+    currency: CURRENCY,
+    description: `SealPay ${id}: courier fee`,
+    payment_hash: feeHash,
+    hash_algorithm: 'sha256',
+    expiry: hex(expiry),
+  });
+
+  orders[id] = {
+    id, item, price: Number(price), fee: Number(fee),
+    buyerName: buyerName || 'Buyer', address: address || '',
+    priceHash, feeHash,
+    priceInvoice: priceInv.invoice_address,
+    feeInvoice: feeInv.invoice_address,
+    stage: 'awaiting_payment',
+    createdAt: Date.now(),
+    history: [{ t: Date.now(), stage: 'awaiting_payment' }],
+  };
+  save();
+  log(id, 'merchant', `issued 2 hold invoices (${price} + ${fee} CKB), locked to the buyer's secret`);
+  res.json(orders[id]);
+}));
+
+// 2. Buyer pays both invoices from its Fiber node. Funds become LOCKED (held TLCs), not paid.
+app.post('/api/orders/:id/pay', wrap(async (req, res) => {
+  const o = orders[req.params.id];
+  if (!o) throw new Error('order not found');
+  const results = [];
+  for (const inv of [o.priceInvoice, o.feeInvoice]) {
+    const r = await rpc(BUYER_RPC, 'send_payment', { invoice: inv, timeout: hex(60 * 60 * 24) });
+    results.push(r);
+  }
+  o.stage = 'locked';
+  o.paymentStatus = results.map((r) => r.status);
+  o.history.push({ t: Date.now(), stage: 'locked' });
+  save();
+  log(o.id, 'buyer', `paid ${o.price + o.fee} CKB over Fiber, funds locked in the network until handover`);
+  res.json(o);
+}));
+
+// 3. Courier scans the buyer's QR at the door -> secret -> settle BOTH invoices with one secret.
+app.post('/api/orders/:id/settle', wrap(async (req, res) => {
+  const o = orders[req.params.id];
+  if (!o) throw new Error('order not found');
+  let secret = String(req.body.secret || '').trim();
+  const m = secret.match(/sealpay:([^:]+):(0x[0-9a-fA-F]{64})/);
+  if (m) {
+    if (m[1] !== o.id) throw new Error(`this QR belongs to order ${m[1]}, not ${o.id}`);
+    secret = m[2];
+  }
+  secret = secret.toLowerCase();
+  const { priceHash, feeHash } = hashesOf(secret);
+  if (priceHash !== o.priceHash || feeHash !== o.feeHash) throw new Error('wrong secret: this QR does not unlock this order');
+  await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.priceHash, payment_preimage: secret });
+  await rpc(MERCHANT_RPC, 'settle_invoice', { payment_hash: o.feeHash, payment_preimage: secret });
+  o.stage = 'settled';
+  o.settledAt = Date.now();
+  o.history.push({ t: Date.now(), stage: 'settled' });
+  save();
+  log(o.id, 'courier', `scanned the handover code, settle_invoice ×2: ${o.price} CKB to the shop and ${o.fee} CKB to the courier`);
+  res.json(o);
+}));
+
+// Refused at the door / lost parcel: cancel both invoices, so the locked funds go back to the buyer.
+app.post('/api/orders/:id/cancel', wrap(async (req, res) => {
+  const o = orders[req.params.id];
+  if (!o) throw new Error('order not found');
+  for (const h of [o.priceHash, o.feeHash]) {
+    try { await rpc(MERCHANT_RPC, 'cancel_invoice', { payment_hash: h }); }
+    catch (e) { log(o.id, 'merchant', `cancel ${h.slice(0, 10)}… failed: ${e.message}`); throw e; }
+  }
+  o.stage = 'refunded';
+  o.history.push({ t: Date.now(), stage: 'refunded' });
+  save();
+  log(o.id, 'merchant', `delivery refused, both invoices cancelled, ${o.price + o.fee} CKB returned to the buyer`);
+  res.json(o);
+}));
+
+// Live status for one order, straight from both nodes
+app.get('/api/orders/:id/status', wrap(async (req, res) => {
+  const o = orders[req.params.id];
+  if (!o) throw new Error('order not found');
+  const inv = async (h) => { try { return (await rpc(MERCHANT_RPC, 'get_invoice', { payment_hash: h })).status; } catch (e) { return 'unknown'; } };
+  const pay = async (h) => { try { return (await rpc(BUYER_RPC, 'get_payment', { payment_hash: h })).status; } catch (e) { return null; } };
+  const [pi, fi, pp, fp] = await Promise.all([inv(o.priceHash), inv(o.feeHash), pay(o.priceHash), pay(o.feeHash)]);
+  res.json({ id: o.id, stage: o.stage, invoices: { price: pi, fee: fi }, payments: { price: pp, fee: fp } });
+}));
+
+// QR code image for the buyer's handover code
+app.get('/api/qr', wrap(async (req, res) => {
+  const png = await QRCode.toBuffer(String(req.query.d || ''), { width: 320, margin: 1, errorCorrectionLevel: 'M' });
+  res.type('png').send(png);
+}));
+
+app.listen(PORT, () => console.log(`SealPay on http://localhost:${PORT}  buyer=${BUYER_RPC} merchant=${MERCHANT_RPC}`));
