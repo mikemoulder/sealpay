@@ -3,7 +3,7 @@
 // pays both hold invoices over Fiber, and keeps the secret here as the handover code.
 import { blake2b } from '/vendor/noble/blake2b.js';
 import { sha256 } from '/vendor/noble/sha256.js';
-import { PRODUCTS, DEPTS, DELIVERY_FEE, bySlug, art } from '/catalog.js';
+import { PRODUCTS, DEPTS, NAV, DELIVERY_FEE, BRANDS, bySlug, art } from '/catalog.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
@@ -75,7 +75,7 @@ function route() {
   const { pathname: p, searchParams: q } = new URL(location.href);
   let m;
   if (p === '/') home();
-  else if (p === '/shop') shop(q.get('dept'), q.get('sort'));
+  else if (p === '/shop') shop(q.get('dept'), q.get('sort'), q.get('for'));
   else if ((m = p.match(/^\/p\/([\w-]+)$/))) product(m[1]);
   else if (p === '/cart') cartPage();
   else if (p === '/checkout') checkout();
@@ -83,25 +83,25 @@ function route() {
   else if (p === '/courier') courier();
   else if (p === '/admin') admin();
   else view.innerHTML = '<div class="empty"><h1>Page not found</h1><a class="btn" href="/shop">Back to the shop</a></div>';
-  const dept = p === '/shop' ? q.get('dept') : p.startsWith('/p/') ? bySlug(p.slice(3))?.dept : null;
-  document.querySelectorAll('#cats a').forEach((a) => (a.dataset.d === dept ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  const here = p === '/shop' ? p + (q.get('for') ? `?for=${q.get('for')}` : q.get('dept') ? `?dept=${q.get('dept')}` : '') : null;
+  document.querySelectorAll('#cats a').forEach((a) => (a.getAttribute('href') === here ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   scrollTo(0, 0);
   view.focus({ preventScroll: true });
 }
 
-$('#cats').innerHTML = DEPTS.map((d) => `<a href="/shop?dept=${d.id}" data-d="${d.id}">${d.name}</a>`).join('');
+$('#cats').innerHTML = NAV.map((n) => `<a href="${n.href}">${n.label}</a>`).join('');
 
 // ---------- catalogue pages ----------
-const card = (p) => `<a class="card" href="/p/${p.slug}"><div class="art">${art(p)}</div><span class="maker">${esc(p.maker)}</span><span class="name">${esc(p.name)}</span><span class="price">${ckb(p.price)}</span></a>`;
+const card = (p) => `<a class="card" href="/p/${p.slug}"><div class="art">${art(p)}</div><span class="maker">${esc(p.maker)}</span><span class="name">${esc(p.name)}</span>${p.colour ? `<span class="maker">${esc(p.colour)}</span>` : ''}<span class="price">${ckb(p.price)}</span></a>`;
 
 function home() {
-  document.title = 'Osu Market: handmade in Accra, paid on delivery';
-  const hero = bySlug('kente-stole');
+  document.title = 'Osu Market: pay when it is in your hands';
+  const hero = PRODUCTS.find((p) => p.dept === 'jackets') || PRODUCTS[0];
   view.innerHTML = `
   <section class="hero">
     <div>
       <h1>Pay when it is in your hands.</h1>
-      <p>Handmade goods from makers around Ghana. You pay at checkout with SealPay, but the money stays sealed in the Fiber Network. It reaches the maker and the courier only when your parcel reaches you.</p>
+      <p>${PRODUCTS.length} pieces from ${BRANDS.length} independent brands, Taylor Stitch, Ganni and Allbirds among them, at demo prices. You pay at checkout with SealPay, but the money stays sealed in the Fiber Network. It reaches the shop and the courier only when your parcel reaches you.</p>
       <a class="btn" href="/shop">Shop the market</a>
     </div>
     <a class="hero-art" href="/p/${hero.slug}" aria-label="${esc(hero.name)}">${art(hero, false)}</a>
@@ -109,22 +109,25 @@ function home() {
   <ol class="steps" aria-label="How paying works">
     <li><b>You pay at checkout</b><span>The money leaves your wallet but nobody can spend it yet.</span></li>
     <li><b>It stays sealed on the way</b><span>Not the shop, not the courier. If the parcel never comes, it returns to you by itself.</span></li>
-    <li><b>Released at your door</b><span>The courier scans your code. The maker and the courier are paid in the same moment.</span></li>
+    <li><b>Released at your door</b><span>The courier scans your code. The shop and the courier are paid in the same moment.</span></li>
   </ol>
   <div class="section-head"><h2>New at the market</h2><a href="/shop">See everything</a></div>
   <div class="grid">${PRODUCTS.slice(0, 8).map(card).join('')}</div>
+  <div class="section-head" style="margin-top:56px"><h2>Shop by department</h2></div>
   <section class="depts" aria-label="Departments">${DEPTS.map((d) => { const p = PRODUCTS.find((x) => x.dept === d.id); const n = PRODUCTS.filter((x) => x.dept === d.id).length; return `<a class="dept" href="/shop?dept=${d.id}"><div class="art">${art(p, false)}</div><b>${d.name}</b><span class="soft small">${n} pieces</span></a>`; }).join('')}</section>`;
 }
 
-function shop(dept, sort) {
+function shop(dept, sort, who) {
   const d = DEPTS.find((x) => x.id === dept);
-  document.title = `${d ? d.name : 'Everything'} | Osu Market`;
-  let list = PRODUCTS.filter((p) => !d || p.dept === d.id);
+  const people = ['women', 'men'].includes(who) ? who : null;
+  const title = d ? d.name : people ? people[0].toUpperCase() + people.slice(1) : 'Everything';
+  document.title = `${title} | Osu Market`;
+  let list = PRODUCTS.filter((p) => (!d || p.dept === d.id) && (!people || p.people.includes(people)));
   if (sort === 'low') list = [...list].sort((a, b) => a.price - b.price);
   if (sort === 'high') list = [...list].sort((a, b) => b.price - a.price);
-  const qs = (x) => `/shop?${new URLSearchParams({ ...(x ? { dept: x } : {}), ...(sort ? { sort } : {}) })}`;
+  const qs = (x) => `/shop?${new URLSearchParams({ ...(people ? { for: people } : {}), ...(x ? { dept: x } : {}), ...(sort ? { sort } : {}) })}`;
   view.innerHTML = `
-  <div class="page-title"><h1>${d ? d.name : 'Everything'}</h1><span class="soft">${list.length} pieces</span></div>
+  <div class="page-title"><h1>${title}</h1><span class="soft">${list.length} pieces</span></div>
   <div class="filters">
     <a class="pill" href="${qs(null)}" ${!d ? 'aria-current="page"' : ''}>All</a>
     ${DEPTS.map((x) => `<a class="pill" href="${qs(x.id)}" ${d?.id === x.id ? 'aria-current="page"' : ''}>${x.name}</a>`).join('')}
@@ -132,7 +135,7 @@ function shop(dept, sort) {
   </div>
   <div class="grid">${list.map(card).join('')}</div>`;
   $('#sort').value = sort || '';
-  $('#sort').onchange = (e) => go(`/shop?${new URLSearchParams({ ...(d ? { dept: d.id } : {}), ...(e.target.value ? { sort: e.target.value } : {}) })}`);
+  $('#sort').onchange = (e) => go(`/shop?${new URLSearchParams({ ...(people ? { for: people } : {}), ...(d ? { dept: d.id } : {}), ...(e.target.value ? { sort: e.target.value } : {}) })}`);
 }
 
 function product(slug) {
@@ -145,22 +148,22 @@ function product(slug) {
   view.innerHTML = `
   <nav class="crumbs"><a href="/shop">Shop</a> / <a href="/shop?dept=${dept.id}">${dept.name}</a></nav>
   <div class="product">
-    <div class="art">${art(p)}</div>
+    <div class="gallery">${p.img.map((_, i) => `<div class="art">${art(p, i === 0, i)}</div>`).join('')}</div>
     <div class="buy">
       <span class="maker">${esc(p.maker)}</span>
       <h1>${esc(p.name)}</h1>
       <span class="price">${ckb(p.price)}</span>
-      ${p.sizes ? `<div><p class="small soft" style="margin-bottom:8px">Size</p><div class="variants" role="group" aria-label="Size">${p.sizes.map((s) => `<button type="button" class="pill" aria-pressed="false" data-s="${s}">${s}</button>`).join('')}</div></div>` : ''}
+      ${p.sizes ? `<div><p class="small soft" style="margin-bottom:8px">Size</p><div class="variants" role="group" aria-label="Size">${p.sizes.map((s) => `<button type="button" class="pill" aria-pressed="false" data-s="${esc(s.size)}" ${s.stock ? '' : 'disabled title="Sold out"'}>${esc(s.size)}</button>`).join('')}</div></div>` : ''}
       <button class="btn wide" id="add">Add to cart</button>
       <div class="promise">
         <b>Pay on delivery with SealPay</b>
         <p>You pay at checkout, but the money is sealed in the Fiber Network until the courier scans your code at the door. If the parcel has not reached you within 48 hours, it returns to you by itself.</p>
       </div>
-      <p>${esc(p.about)}</p>
+      <p>${esc(p.about)} <span class="soft">Demo price. ${esc(p.maker)} sells the real one for $${p.realPrice.toFixed(2)}: <a href="${esc(p.url)}" target="_blank" rel="noopener">see it there</a>.</span></p>
       <ul class="facts-list">
-        <li><span>Made by</span><span>${esc(p.maker)}</span></li>
+        <li><span>Brand</span><span>${esc(p.maker)}</span></li>
         <li><span>Delivery</span><span>${ckb(DELIVERY_FEE)}, paid to the courier on handover</span></li>
-        <li><span>Ships from</span><span>Accra, Ghana</span></li>
+        <li><span>Ships from</span><span>Osu, Accra (in this demo nothing ships)</span></li>
       </ul>
     </div>
   </div>
