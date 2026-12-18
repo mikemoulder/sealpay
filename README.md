@@ -4,14 +4,20 @@
 
 Built for the *Show Me the Use Case: Fiber Network Product Hackathon* (Dec 2026).
 
-**Live demo:** https://quarterly-people-wise-conjunction.trycloudflare.com (served from the team's machine through a Cloudflare tunnel, with the two testnet Fiber nodes running behind it, so every payment in the demo is a real Fiber payment).
+**Live demo:** https://quarterly-people-wise-conjunction.trycloudflare.com (served from the team's machine through a Cloudflare tunnel, with buyer, shop and courier Fiber nodes running on testnet, so every payment in the demo is a real Fiber payment).
+
+## Verified three-node delivery
+
+[Inspect the five testnet receipts and verification commands](evidence/README.md). In the storefront run, the buyer paid **16.003 CKB**. The shop received 13 CKB for the item plus 0.003 CKB for forwarding the fee. The courier received 3 CKB in a separate channel. Both holds were observed in **247 ms**, and both invoices reached Paid **228 ms** after the release request. The refusal run restored all four channel balances.
+
+The shop invoice travels directly from buyer to shop. The courier invoice travels from buyer through the shop to the courier. Both use the same handover secret. The [two funding transactions](evidence/README.md#what-can-be-verified) are public. Payment status is verified through Fiber RPC.
 
 ## Try it in two minutes
 
 The demo is **Osu Market**, an ordinary online shop whose payment method is SealPay. It sells 50 real pieces from 19 independent brands (Taylor Stitch, Ganni, Allbirds, Cotopaxi and others) at demo prices in testnet CKB, with each brand's own photos and a link to the real listing. Nothing ships; product names and photos belong to their brands, and Osu Market is not affiliated with them.
 
-1. **Shop.** Add a piece or two to the cart and check out. The checkout button shows the total including delivery.
-2. **Order page.** The money is now sealed. You see your handover QR code, an estimated hold deadline, and a **proof table showing the last node observations**: each invoice `Received` on the shop's node, each payment `Inflight` on yours.
+1. **Shop.** Add a piece or two to the cart and check out. The checkout button shows the order total including delivery. Fiber may add a small routing fee.
+2. **Order page.** The money is now sealed. You see your handover QR code, an estimated hold deadline, and a **proof table showing the last node observations**: each invoice `Received` on its issuer's node, each payment `Inflight` on yours.
 3. **Courier app** (`/courier`, best on a phone). In the same browser, Kofi sees verified holds. On another device choose **Scan a code from another device**. Scan or paste the buyer's code and wait for confirmation. The proof table turns `Paid` and `Success`.
 4. **Shop dashboard** (`/admin`). Money sealed on the road, paid out, returned. "Refused at door" cancels both invoices and the buyer's payment fails back to them.
 5. **`/how-it-works`** shows buyer, shop and courier side by side around one order, for a quick look at all three at once.
@@ -36,7 +42,7 @@ preimage.
 | Step | Fiber RPC | What happens |
 |---|---|---|
 | Checkout | (browser) | The buyer's browser creates a 32-byte secret and sends only `ckb_hash(secret)` and `sha256(secret)` |
-| Lock | `new_invoice` ×2 on the merchant node | Price invoice uses `hash_algorithm: ckb_hash`; courier-fee invoice uses `hash_algorithm: sha256`. Both are hold invoices tied to the same secret |
+| Lock | `new_invoice` on shop and courier nodes | Price invoice uses `hash_algorithm: ckb_hash`; courier-fee invoice uses `hash_algorithm: sha256`. Both are hold invoices tied to the same secret |
 | Pay | `send_payment` on the buyer node | The payments arrive as held payments (`Received`): locked, not paid |
 | Handover | `settle_invoice` ×2 | The courier scans the buyer's QR code (the secret), and **one secret settles both invoices** |
 | Refused | `cancel_invoice` ×2 | The held payments fail and the buyer is refunded |
@@ -107,8 +113,8 @@ state on both invoices, so they include the Fiber round trip, not just the RPC c
 - **Test wallet.** This demonstration shares a server-controlled buyer node. Server-side catalogue quotes, a 200 CKB cart ceiling, five active orders per session, 20 new orders per minute globally and a rolling 500 CKB payment-attempt budget limit exposure. The demo cookie isolates visitors for 30 days. It does not provide independent wallet signatures or production role authentication.
 - **Timing.** The requested final expiry delta defaults to 48 hours, configurable from 16 to 336. The displayed estimate uses the payment attempt time. Invoice expiry, network timing and buyer-side return confirmation are separate.
 - **Storage.** Back up the database using a SQLite-consistent snapshot. Keep SQLite files and historical orders.json private. Legacy records lack session ownership and are left untouched outside the new demo.
-- **Deployment status.** The default two-node demo pays both invoices to the merchant node. A courier fee is accounted for separately. Independent three-node routing has automated simulation coverage and still requires live verification. No mainnet or real customer data.
+- **Deployment status.** The hosted demo uses three independently keyed nodes running on the same machine. With COURIER_RPC unset, a local installation pays both invoices to the merchant node. The merchant forwards the delivery fee only in three-node mode. No mainnet or real customer data.
 
 ## Next milestones
 
-Demonstrate a funded third node, move buyer approval to an independent wallet, add authenticated merchant and courier assignments, and validate failure recovery during live testnet interruptions.
+Move buyer approval to an independent wallet, add authenticated merchant and courier assignments, and validate failure recovery during live testnet interruptions.

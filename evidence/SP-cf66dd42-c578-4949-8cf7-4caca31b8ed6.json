@@ -1,0 +1,201 @@
+{
+  "action": "deliver",
+  "chain": "0x10639e0895502b5688a6be8cf69460d76541bfa4821629d86d62ba0aae3f9606",
+  "nodes": {
+    "buyer": {
+      "pubkey": "03f7ea7f28da8811258f28f657b42aa04954e4bc5dd916bfdbf694e1de998795e2",
+      "version": "0.10.1"
+    },
+    "merchant": {
+      "pubkey": "035bfc8d53d71c844faa701bcd419f2d7f4be847a2166e652f22b3a57ab5b94d78",
+      "version": "0.10.1"
+    },
+    "courier": {
+      "pubkey": "026ea4665cbe6fadc8d8fe20e165d901718aae2c233ee6cc48a436850745c2bccd",
+      "version": "0.10.1"
+    }
+  },
+  "before": {
+    "buyer_merchant": {
+      "id": "0xfcb2f9012b424c8627c41fbfff29a528b606ae37995e33be612ce2c1704f1302",
+      "fundingOutpoint": "0x4416136975e54837d088b08c63e80ba8bad6b9fd2f07157d3e218b7a92a7132100000000",
+      "local": 77499800000,
+      "offered": 0,
+      "received": 0,
+      "pending": 0,
+      "activeHashes": []
+    },
+    "merchant_buyer": {
+      "id": "0xfcb2f9012b424c8627c41fbfff29a528b606ae37995e33be612ce2c1704f1302",
+      "fundingOutpoint": "0x4416136975e54837d088b08c63e80ba8bad6b9fd2f07157d3e218b7a92a7132100000000",
+      "local": 12500200000,
+      "offered": 0,
+      "received": 0,
+      "pending": 0,
+      "activeHashes": []
+    },
+    "merchant_courier": {
+      "id": "0x0a85281afaaa27c6077789c669b553c4142d4dab47bd1b4dc763f2ff7a8ca761",
+      "fundingOutpoint": "0x3dc45160dddaf0dad451ce3517c74fffffe9461c821010f067c34ecb67e4ab3d00000000",
+      "local": 9800000000,
+      "offered": 0,
+      "received": 0,
+      "pending": 0,
+      "activeHashes": []
+    },
+    "courier_merchant": {
+      "id": "0x0a85281afaaa27c6077789c669b553c4142d4dab47bd1b4dc763f2ff7a8ca761",
+      "fundingOutpoint": "0x3dc45160dddaf0dad451ce3517c74fffffe9461c821010f067c34ecb67e4ab3d00000000",
+      "local": 200000000,
+      "offered": 0,
+      "received": 0,
+      "pending": 0,
+      "activeHashes": []
+    }
+  },
+  "priceHash": "0xd4f648ac1af1d125a8ff42a22c12c9ab845c8266e3996129eab234b20c0ff499",
+  "feeHash": "0x39f7eaf6a8bd8beedfb5041f7f49c948742a416cd0ff83f16d96497dd534c36b",
+  "price": 13,
+  "fee": 3,
+  "started": "2026-12-18T21:57:45.466Z",
+  "id": "SP-cf66dd42-c578-4949-8cf7-4caca31b8ed6",
+  "feeNode": "courier",
+  "wrongCodeRejected": true,
+  "held": {
+    "at": "2026-12-18T21:57:45.782Z",
+    "legs": {
+      "price": {
+        "issuer": "merchant",
+        "invoice": "Received",
+        "payment": "Inflight",
+        "routeFee": 0,
+        "created": "0x1a28b293d99",
+        "updated": "0x1a28b293d99"
+      },
+      "fee": {
+        "issuer": "courier",
+        "invoice": "Received",
+        "payment": "Inflight",
+        "routeFee": 300000,
+        "created": "0x1a28b293da2",
+        "updated": "0x1a28b293da2"
+      }
+    },
+    "balances": {
+      "buyer_merchant": {
+        "id": "0xfcb2f9012b424c8627c41fbfff29a528b606ae37995e33be612ce2c1704f1302",
+        "fundingOutpoint": "0x4416136975e54837d088b08c63e80ba8bad6b9fd2f07157d3e218b7a92a7132100000000",
+        "local": 77499800000,
+        "offered": 1600300000,
+        "received": 0,
+        "pending": 2,
+        "activeHashes": [
+          "0xd4f648ac1af1d125a8ff42a22c12c9ab845c8266e3996129eab234b20c0ff499",
+          "0x39f7eaf6a8bd8beedfb5041f7f49c948742a416cd0ff83f16d96497dd534c36b"
+        ]
+      },
+      "merchant_buyer": {
+        "id": "0xfcb2f9012b424c8627c41fbfff29a528b606ae37995e33be612ce2c1704f1302",
+        "fundingOutpoint": "0x4416136975e54837d088b08c63e80ba8bad6b9fd2f07157d3e218b7a92a7132100000000",
+        "local": 12500200000,
+        "offered": 0,
+        "received": 1600300000,
+        "pending": 2,
+        "activeHashes": [
+          "0xd4f648ac1af1d125a8ff42a22c12c9ab845c8266e3996129eab234b20c0ff499",
+          "0x39f7eaf6a8bd8beedfb5041f7f49c948742a416cd0ff83f16d96497dd534c36b"
+        ]
+      },
+      "merchant_courier": {
+        "id": "0x0a85281afaaa27c6077789c669b553c4142d4dab47bd1b4dc763f2ff7a8ca761",
+        "fundingOutpoint": "0x3dc45160dddaf0dad451ce3517c74fffffe9461c821010f067c34ecb67e4ab3d00000000",
+        "local": 9800000000,
+        "offered": 300000000,
+        "received": 0,
+        "pending": 1,
+        "activeHashes": [
+          "0x39f7eaf6a8bd8beedfb5041f7f49c948742a416cd0ff83f16d96497dd534c36b"
+        ]
+      },
+      "courier_merchant": {
+        "id": "0x0a85281afaaa27c6077789c669b553c4142d4dab47bd1b4dc763f2ff7a8ca761",
+        "fundingOutpoint": "0x3dc45160dddaf0dad451ce3517c74fffffe9461c821010f067c34ecb67e4ab3d00000000",
+        "local": 200000000,
+        "offered": 0,
+        "received": 300000000,
+        "pending": 1,
+        "activeHashes": [
+          "0x39f7eaf6a8bd8beedfb5041f7f49c948742a416cd0ff83f16d96497dd534c36b"
+        ]
+      }
+    }
+  },
+  "final": {
+    "at": "2026-12-18T21:57:46.039Z",
+    "legs": {
+      "price": {
+        "issuer": "merchant",
+        "invoice": "Paid",
+        "payment": "Success",
+        "routeFee": 0,
+        "created": "0x1a28b293d99",
+        "updated": "0x1a28b293ed4"
+      },
+      "fee": {
+        "issuer": "courier",
+        "invoice": "Paid",
+        "payment": "Success",
+        "routeFee": 300000,
+        "created": "0x1a28b293da2",
+        "updated": "0x1a28b293efe"
+      }
+    },
+    "balances": {
+      "buyer_merchant": {
+        "id": "0xfcb2f9012b424c8627c41fbfff29a528b606ae37995e33be612ce2c1704f1302",
+        "fundingOutpoint": "0x4416136975e54837d088b08c63e80ba8bad6b9fd2f07157d3e218b7a92a7132100000000",
+        "local": 75899500000,
+        "offered": 0,
+        "received": 0,
+        "pending": 0,
+        "activeHashes": []
+      },
+      "merchant_buyer": {
+        "id": "0xfcb2f9012b424c8627c41fbfff29a528b606ae37995e33be612ce2c1704f1302",
+        "fundingOutpoint": "0x4416136975e54837d088b08c63e80ba8bad6b9fd2f07157d3e218b7a92a7132100000000",
+        "local": 14100500000,
+        "offered": 0,
+        "received": 0,
+        "pending": 0,
+        "activeHashes": []
+      },
+      "merchant_courier": {
+        "id": "0x0a85281afaaa27c6077789c669b553c4142d4dab47bd1b4dc763f2ff7a8ca761",
+        "fundingOutpoint": "0x3dc45160dddaf0dad451ce3517c74fffffe9461c821010f067c34ecb67e4ab3d00000000",
+        "local": 9500000000,
+        "offered": 0,
+        "received": 0,
+        "pending": 0,
+        "activeHashes": []
+      },
+      "courier_merchant": {
+        "id": "0x0a85281afaaa27c6077789c669b553c4142d4dab47bd1b4dc763f2ff7a8ca761",
+        "fundingOutpoint": "0x3dc45160dddaf0dad451ce3517c74fffffe9461c821010f067c34ecb67e4ab3d00000000",
+        "local": 500000000,
+        "offered": 0,
+        "received": 0,
+        "pending": 0,
+        "activeHashes": []
+      }
+    }
+  },
+  "stage": "settled",
+  "metrics": {
+    "lockMs": 247,
+    "paidMs": 228
+  },
+  "signed": {
+    "price": "fibt13000000001pag2759j45wgfw0pmm6vk456c92zyma2kj07v0pcevknkjl3dqf5svsq4w62vqgvytvgr9m5jk8dwhl9p333fjn36xgsnc9205wmjv4uvv5mvlhphase2t5228fa54rputum060khd0hnmwzr0x5jksx9yvpd5gmft94xlaflxmyantlm3sp9jczns7ym4m7jqthtxp2xn9t45x5rw4vw4aghytc49llj5q864889huhvvkngw2h8ywmhxfsnw4skkf5w0vs3n35c6ekwlndwjmmazauk5n4endsafr7mdt4pykqny00x0mwdkjgult5860mcxrw5epr5za2hcr97j93jxm2m6zxwu5ywk302g83q7y3clzm6fxvnt9pl26y3xmg3nzvd4dxzcvlv7q7s6qq8tt328",
+    "fee": "fibt3000000001paqt7sxzn5kgfw0pnm6vkkycqztlejtyspaesfyn3sk6xcsg5jumzs40swha9wljuwc4uv87nhvnwfp883kuu6zcsfpk96fxed25tmrjnsf0hnxycjd9rqh8c02ngzp48vgevy8fgtw628shzf8uqqa8pgc824fm5mes9g9ru5eahlvhanp225w9x6cfe58p9043pszgjwpuejt4qc3ul8x24yhkfdxxqhku7wxd6s4xc2c92m3k04x9hm6ahvaplar2mwapkmsnlhcz727j83d4szedcsjhee8vgphu7mejzqypcrs3y8j4knlngyjv0fm95u2tpwff8weg3knqsv2rhqx956x5whdy4gpvtcf5jlzqrae3fnwsvsg7e0nj3vxj97up5kmxtyv50ulwspqw3wuf"
+  }
+}

@@ -145,6 +145,8 @@ function renderStory(o) {
   if (o.metrics?.lockMs != null) facts.push(`Sealed in <b>${ms(o.metrics.lockMs)}</b>`);
   if (o.metrics?.paidMs != null) facts.push(`released in <b>${ms(o.metrics.paidMs)}</b> after the scan`);
   if (o.stage === 'locked' && o.refundBy) facts.push(`estimated hold deadline <b>${when(o.refundBy)}</b>`);
+  if (o.feeNode === 'courier') facts.push('fee route: buyer → shop → courier');
+  if (o.routeFees?.fee) facts.push('routing fee quoted: ' + (o.routeFees.fee / 1e8) + ' CKB');
   if (o.invoices?.price) facts.push(`invoice states: ${esc(o.invoices.price)} / ${esc(o.invoices.fee)}`);
   $('#facts').innerHTML = facts.map((f) => `<span>${f}</span>`).join('');
 }
@@ -252,7 +254,7 @@ function renderNetwork(n) {
   $('#pip').classList.toggle('on', !!ok);
   const ch = (n.buyer?.channels || []).find((c) => c.peer === n.merchant?.pubkey) || (n.buyer?.channels || [])[0];
   const ready = ch && /ready/i.test(ch.state);
-  $('#net-text').textContent = !ok ? 'Fiber route unavailable' : ready ? 'Fiber testnet, channel open' : ch ? 'Fiber testnet, channel opening' : 'Fiber testnet, no channel yet';
+  $('#net-text').textContent = !ok ? 'Fiber route unavailable' : ready ? (n.courier ? 'Fiber testnet · two channels ready' : 'Fiber testnet, channel open') : ch ? 'Fiber testnet, channel opening' : 'Fiber testnet, no channel yet';
   $('#chan').textContent = ch
     ? `Channel: buyer ${fmt(ch.local)} CKB, shop ${fmt(ch.remote)} CKB${ch.offeredLocked ? `, ${fmt(ch.offeredLocked)} CKB sealed in flight` : ''}${ready ? '' : ` (${ch.state})`}`
     : 'Channel between buyer and shop: not open yet';

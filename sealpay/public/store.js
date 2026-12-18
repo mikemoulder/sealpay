@@ -251,7 +251,7 @@ async function checkout() {
     if ($('#window-hours')) $('#window-hours').textContent = n.windowHours + ' hours';
     const ch = (n.buyer?.channels || []).find((c) => /ready/i.test(c.state));
     $('#wallet') && ($('#wallet').textContent = n.ready && ch
-      ? `From Fiber wallet ${n.buyer.name || 'sealpay-buyer'}: ${ckb(ch.local)} available to spend in its channel.`
+      ? `From Fiber wallet ${n.buyer.name || 'sealpay-buyer'}: ${ckb(ch.local)} in the buyer channel.${n.courier ? " Fiber routing fees apply in addition to the order total." : ""}`
       : 'The configured Fiber route is not ready.');
   }).catch(() => {});
   $('#co').onsubmit = async (e) => {
@@ -301,8 +301,8 @@ async function placeOrder(lines, sub) {
 
 // ---------- order page: status, handover code, proof ----------
 const HEAD = {
-  awaiting_payment: ['Waiting for your payment', 'Your order is placed and the shop has issued its two sealed invoices. Pay to send the parcel on its way.'],
-  paying: ['Sealing your payment…', 'Your CKB is moving through the Fiber channel to the shop\'s node, where it will be held.'],
+  awaiting_payment: ['Waiting for your payment', 'Your order is placed and both invoices are ready. Pay to send the parcel on its way.'],
+  paying: ['Sealing your payment…', 'Your CKB is moving through the Fiber channel to the invoice issuers, where it will be held.'],
   locked: ['Paid and sealed. Your parcel is on its way.', 'The money has left your wallet, but nobody can spend it. When Kofi arrives, check the parcel and show him the code below.'],
   settled: ['Delivered. Payment released.', 'The courier scanned your code at the door. The shop and the courier were paid after confirmation.'],
   refunded: ['Cancelled. Your money is back.', 'The delivery was refused, so the shop cancelled both sealed invoices and the payment returned to your wallet.'],
@@ -385,6 +385,8 @@ function proofHtml(o, st) {
         <tr><td>Courier's fee <span class="soft small">sha256</span></td><td>${ckb(o.fee)}</td><td><code title="${esc(o.feeHash)}">${short(o.feeHash)}</code></td><td><span class="state ${esc(inv.fee)}">${esc(inv.fee || '…')}</span></td><td><span class="state ${esc(pay.fee)}">${esc(pay.fee || 'not sent')}</span></td></tr>
       </tbody></table></div>
     <ul class="facts-list">
+      ${o.feeNode === 'courier' ? '<li><span>Delivery fee route</span><span>Buyer → Shop → Courier</span></li>' : ''}
+      ${o.routeFees?.fee > 0 ? `<li><span>Routing fee ${o.stage === 'settled' ? 'paid' : o.stage === 'refunded' ? 'returned' : 'quoted'}</span><span>${(o.routeFees.fee + (o.routeFees.price || 0)) / 1e8} CKB</span></li>` : ''}
       ${o.metrics?.lockMs != null ? `<li><span>Sealed after paying</span><span>${ms(o.metrics.lockMs)}</span></li>` : ''}
       ${o.metrics?.paidMs != null ? `<li><span>Both released after the scan</span><span>${ms(o.metrics.paidMs)}</span></li>` : ''}
       <li><span>Delivery window on both invoices</span><span>${o.windowHours || 48} hours, check return status after expiry</span></li>

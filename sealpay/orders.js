@@ -158,7 +158,14 @@ function ledger({ file, rpc, nodes, hours, waitMs = 4000, now = Date.now, hourly
       try { o.invoices[leg] = (await rpc(issuer(o, leg), 'get_invoice', args)).status || 'Unknown'; }
       catch { o.invoices[leg] = 'Unknown'; }
       if (o.attempts[leg]) {
-        try { o.payments[leg] = (await rpc(nodes.buyer, 'get_payment', args)).status || 'Unknown'; }
+        try {
+          const payment = await rpc(nodes.buyer, 'get_payment', args);
+          o.payments[leg] = payment.status || 'Unknown';
+          if (payment.fee != null) {
+            o.routeFees ??= {};
+            o.routeFees[leg] = Number(BigInt(payment.fee));
+          }
+        }
         catch { o.payments[leg] = 'Unknown'; }
       }
     }));

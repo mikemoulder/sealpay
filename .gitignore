@@ -35,6 +35,7 @@ Thumbs.db
 # assets/md-allowlist.sh to regenerate the block below. Do not edit it by hand.
 *.md
 !README.md
+!evidence/README.md
 # >>> lock-and-load: markdown linked from README.md (generated, do not edit)
 # <<< lock-and-load: markdown linked from README.md
 
