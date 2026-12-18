@@ -17,7 +17,7 @@ const PORT = process.env.PORT || 3000;
 const BUYER_RPC = process.env.BUYER_RPC || 'http://127.0.0.1:8227';
 const MERCHANT_RPC = process.env.MERCHANT_RPC || 'http://127.0.0.1:8237';
 const CURRENCY = process.env.FIBER_CURRENCY || 'Fibt';
-const SHANNONS = 100000000n; // 1 CKB
+const DELIVERY_WINDOW_HOURS = Math.min(336, Math.max(16, Number(process.env.DELIVERY_WINDOW_HOURS) || 48));
 const DB_FILE = path.join(__dirname, 'orders.json');
 
 // ---------- Fiber JSON-RPC ----------
@@ -122,24 +122,18 @@ app.post('/api/orders', wrap(async (req, res) => {
   const id = 'SP-' + crypto.randomBytes(3).toString('hex').toUpperCase();
   const priceShannons = BigInt(Math.round(Number(price) * 1e8));
   const feeShannons = BigInt(Math.round(Number(fee) * 1e8));
-  const expiry = 60 * 60 * 24; // invoice can be paid within 24h
+  const expiry = 60 * 60 * 24; // the buyer has 24h to pay the invoice
+  // Delivery window: how long a paid order may stay locked before the held payment times
+  // out and returns to the buyer on its own. fnn accepts 16 hours to 14 days.
+  const windowMs = DELIVERY_WINDOW_HOURS * 3600 * 1000;
 
-  const priceInv = await rpc(MERCHANT_RPC, 'new_invoice', {
-    amount: hex(priceShannons),
-    currency: CURRENCY,
-    description: `SealPay ${id}: ${item}`,
-    payment_hash: priceHash,
-    hash_algorithm: 'ckb_hash',
-    expiry: hex(expiry),
-  });
-  const feeInv = await rpc(MERCHANT_RPC, 'new_invoice', {
-    amount: hex(feeShannons),
-    currency: CURRENCY,
-    description: `SealPay ${id}: courier fee`,
-    payment_hash: feeHash,
-    hash_algorithm: 'sha256',
-    expiry: hex(expiry),
-  });
+  const holdInvoice = (amount, description, payment_hash, hash_algorithm) =>
+    rpc(MERCHANT_RPC, 'new_invoice', {
+      amount: hex(amount), currency: CURRENCY, description, payment_hash, hash_algorithm,
+      expiry: hex(expiry), final_expiry_delta: hex(windowMs),
+    });
+  const priceInv = await holdInvoice(priceShannons, `SealPay ${id}: ${item}`, priceHash, 'ckb_hash');
+  const feeInv = await holdInvoice(feeShannons, `SealPay ${id}: courier fee`, feeHash, 'sha256');
 
   orders[id] = {
     id, item, price: Number(price), fee: Number(fee),
@@ -148,6 +142,7 @@ app.post('/api/orders', wrap(async (req, res) => {
     priceInvoice: priceInv.invoice_address,
     feeInvoice: feeInv.invoice_address,
     stage: 'awaiting_payment',
+    windowHours: DELIVERY_WINDOW_HOURS,
     createdAt: Date.now(),
     history: [{ t: Date.now(), stage: 'awaiting_payment' }],
   };
