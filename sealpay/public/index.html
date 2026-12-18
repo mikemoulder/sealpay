@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SealPay: pay on delivery, without cash</title>
+<link rel="stylesheet" href="/font.css" />
+<link rel="stylesheet" href="/ledger.css" />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body class="ts-title">
+<header class="bar">
+  <a class="brand" href="/">SealPay</a>
+  <p class="pitch">Pay on delivery without cash. The buyer's money waits in the Fiber Network until the courier scans the handover code at the door.</p>
+  <p class="net" id="net"><span class="pip" id="pip"></span><span id="net-text">Connecting to Fiber…</span></p>
+</header>
+
+<section class="ts-ledger-room" aria-labelledby="ledger-title">
+  <h1 class="title" id="ledger-title">Deliveries</h1>
+
+  <div class="tools">
+    <nav class="views" aria-label="Act as">
+      <a href="/" data-v="all">Everyone</a>
+      <a href="/?view=buyer" data-v="buyer">Buyer</a>
+      <a href="/?view=merchant" data-v="merchant">Shop</a>
+      <a href="/?view=courier" data-v="courier">Courier</a>
+    </nav>
+  </div>
+
+  <form class="neworder" id="neworder" data-for="buyer">
+    <label>Item
+      <select id="o-item">
+        <option value="Handwoven kente scarf|12|2">Handwoven kente scarf · 12 + 2 CKB</option>
+        <option value="Leather sandals|20|3">Leather sandals · 20 + 3 CKB</option>
+        <option value="Shea butter set|8|2">Shea butter set · 8 + 2 CKB</option>
+      </select>
+    </label>
+    <label>Deliver to<input id="o-address" value="14 Oxford Street, Osu, Accra" /></label>
+    <button class="act" id="o-place" type="submit">Place order</button>
+  </form>
+
+  <div class="work" tabindex="0" aria-label="Orders">
+    <table>
+      <caption>Orders, newest first. Amounts in CKB.</caption>
+      <thead>
+        <tr><th scope="col">Order</th><th scope="col">Deliver to</th><th scope="col" data-number>Shop</th><th scope="col" data-number>Courier</th><th scope="col">Status</th><th scope="col"><span class="vh">Action</span></th></tr>
+      </thead>
+      <tbody id="rows"><tr class="none"><td colspan="6">No orders yet. Place one above to seal a payment.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="scope" id="scope"><span>0 orders</span></div>
+</section>
+
+<section class="detail" id="detail" aria-live="polite" hidden>
+  <div class="detail-head">
+    <h2 id="d-title">Order</h2>
+    <p id="d-sub"></p>
+  </div>
+  <ol class="track" id="track">
+    <li><b>Ordered</b><span>Shop issues two sealed invoices</span></li>
+    <li><b>Sealed</b><span>Buyer's money waits in Fiber</span></li>
+    <li><b>Handed over</b><span>One scan pays shop and courier</span></li>
+  </ol>
+  <div class="detail-body" id="d-body"></div>
+  <div class="scanner" id="scanner" hidden>
+    <video id="cam" playsinline muted></video>
+    <canvas id="camcanvas" hidden></canvas>
+    <div class="scanrow">
+      <input id="manual" aria-label="Handover code" placeholder="Or paste the handover code" />
+      <button class="act small" id="manual-go" type="button">Release payment</button>
+      <button class="plain" id="scan-close" type="button">Close</button>
+    </div>
+  </div>
+</section>
+
+<section class="activity" aria-labelledby="h-act">
+  <h2 id="h-act">Fiber activity</h2>
+  <p class="quiet" id="chan">Channel between buyer and shop: not open yet</p>
+  <ol id="feed"></ol>
+</section>
+
+<footer>Runs on Fiber Network nodes on CKB testnet. The courier fee is issued by the shop's node in this demo.</footer>
+
+<div class="toast" id="toast" role="status"></div>
+<script type="importmap">{"imports":{"@noble/hashes/crypto":"/vendor/noble/crypto.js"}}</script>
+<script src="/vendor/jsqr/jsQR.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
